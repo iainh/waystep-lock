@@ -1,0 +1,6 @@
+#
+# PAM configuration for the waystep-lock screen locker. It checks the
+# password the way a console login does (see /etc/pam.d/login).
+#
+
+auth include login
