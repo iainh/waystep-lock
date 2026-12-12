@@ -60,6 +60,12 @@ check() { # check NAME EXPECTED ACTUAL
 }
 ctl() { "$CTL" "$@" >/dev/null; }
 running() { if kill -0 "$1" 2>/dev/null; then echo yes; else echo no; fi; }
+# panel FILE: whether the capture shows the panel, by its grey just left
+# of the first output's centre (the capture is at scale 2), below the
+# password field.
+panel() {
+	if [ "$(python3 -I "$ROOT/scripts/pixel.py" "$1" 724 888)" = d8d8d8 ]; then echo shown; else echo hidden; fi
+}
 
 sleep 0.5
 ctl capture "$ART/lock-before.png"
@@ -68,12 +74,16 @@ ctl capture "$ART/lock-before.png"
 PID=$!
 # The blur renders on a thread; give it time.
 sleep 3
+# Only the background until there is input.
 ctl capture "$ART/lock-locked.png"
 check "locks and keeps running" yes "$(running $PID)"
+check "the panel hides until there is input" hidden "$(panel "$ART/lock-locked.png")"
 
+# Typing shows the panel, with what was typed.
 for k in w r o n g; do ctl key "$k"; done
 sleep 0.3
 ctl capture "$ART/lock-typed.png"
+check "typing shows the panel" shown "$(panel "$ART/lock-typed.png")"
 ctl key Return
 # PAM waits about two seconds after a wrong password.
 sleep 4
@@ -90,6 +100,16 @@ sleep 4
 ctl capture "$ART/lock-wrong2.png"
 check "clicking Unlock checks the password" 2 "$(grep -c 'pam_authenticate failed' "$TMP/lock.log")"
 check "still locked after two wrong passwords" yes "$(running $PID)"
+
+# 15 seconds without input hide the panel; moving the pointer shows it.
+ctl key a
+sleep 16
+ctl capture "$ART/lock-idle.png"
+check "15 seconds without input hide the panel" hidden "$(panel "$ART/lock-idle.png")"
+ctl motion 300 300
+sleep 0.5
+ctl capture "$ART/lock-moved.png"
+check "moving the pointer shows it again" shown "$(panel "$ART/lock-moved.png")"
 
 kill -USR1 $PID
 STATUS=0

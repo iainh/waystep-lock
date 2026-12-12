@@ -26,6 +26,11 @@ waystep-wdwrite WindowMaker LockCommand '"waystep-lock -f"'
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints the options |
 
+The locked screen shows only the blurred background until you move the
+pointer, click or type; then the panel appears, and it goes again after
+15 seconds without input, clearing anything typed. Typing while it is
+hidden goes into the password field.
+
 Type your password and press Return or click Unlock. Escape or Ctrl+U
 clears the field, and the password is cleared after 10 seconds without
 typing. The status line says when a check is running, when the password
@@ -65,10 +70,11 @@ defaults where it was built to look, else in `$XDG_DATA_DIRS/waystep`;
 ## Testing
 
 `zig build test` runs the unit tests. `scripts/lock-test.sh` locks a
-headless WayStep with two screens, one at scale 2, types wrong passwords
-with the keyboard and the Unlock button, and unlocks with SIGUSR1. It
-needs WayStep built in `../waystep/zig-out`. The right password can only
-be checked by hand.
+headless WayStep with two screens, one at scale 2, checks that the panel
+shows and hides with input, types wrong passwords with the keyboard and
+the Unlock button, and unlocks with SIGUSR1. It needs WayStep built in
+`../waystep/zig-out`, and Python 3 to read pixels of the captures. The
+right password can only be checked by hand.
 
 ## How it keeps the password
 

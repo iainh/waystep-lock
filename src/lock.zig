@@ -22,7 +22,10 @@ const log = std.log.scoped(.lock);
 pub const Mods = toolkit.widgets.Mods;
 
 pub const Input = union(enum) {
-    /// The pointer, relative to the panel.
+    /// The pointer came onto a surface, relative to the panel. Not the
+    /// user's doing: it happens when a surface appears under the pointer.
+    enter: struct { x: i32, y: i32 },
+    /// The pointer moved, relative to the panel.
     motion: struct { x: i32, y: i32 },
     leave,
     press: struct { button: u32, time: u32 },
@@ -178,6 +181,8 @@ pub const Lock = struct {
     outputs: std.ArrayList(*Output) = .empty,
     /// The background until the blurred one is ready, XRGB8888.
     colour: u32 = 0xff303030,
+    /// The panel shows (see `showPanel`).
+    panel_visible: bool = false,
 
     pointer: ?*c.struct_wl_pointer = null,
     keyboard: ?*c.struct_wl_keyboard = null,
@@ -185,6 +190,10 @@ pub const Lock = struct {
     /// The output the pointer is on, and whether it is over the panel.
     pointer_output: ?*Output = null,
     pointer_on_panel: bool = false,
+    /// Where the pointer was last, in the layout, to tell an enter caused
+    /// by moving the pointer from one caused by a surface appearing or
+    /// going under it.
+    pointer_at: ?[2]i32 = null,
     xkb: ?*c.struct_xkb_context = null,
     keymap: ?*c.struct_xkb_keymap = null,
     xkb_state: ?*c.struct_xkb_state = null,
@@ -249,6 +258,21 @@ pub const Lock = struct {
         for (l.outputs.items) |o| o.dirty = true;
     }
 
+    /// Shows or hides the panel on every output. A hidden panel's surface
+    /// has no buffer, so only the background shows.
+    pub fn showPanel(l: *Lock, visible: bool) void {
+        if (visible == l.panel_visible) return;
+        l.panel_visible = visible;
+        for (l.outputs.items) |o| {
+            if (visible) {
+                o.dirty = true;
+            } else if (o.panel) |p| {
+                c.wl_surface_attach(p, null, 0, 0);
+                c.wl_surface_commit(p);
+            }
+        }
+    }
+
     /// Shows `o`'s background again, as after it was rendered.
     pub fn showBackground(_: *Lock, o: *Output) void {
         o.back_dirty = true;
@@ -292,7 +316,7 @@ pub const Lock = struct {
             for (l.outputs.items) |o| {
                 if (!o.configured) continue;
                 if (o.back_dirty) l.drawBackground(o);
-                if (o.dirty and o.shown) l.paintPanel(o);
+                if (o.dirty and o.shown and l.panel_visible) l.paintPanel(o);
             }
             while (c.wl_display_prepare_read(l.display) != 0) {
                 if (c.wl_display_dispatch_pending(l.display) < 0) return .disconnected;
@@ -598,13 +622,31 @@ pub const Lock = struct {
         return .{ px - o.panel_pos[0], py - o.panel_pos[1] };
     }
 
+    /// Records where the pointer is in the layout; returns whether it
+    /// moved since it was last seen.
+    fn track(l: *Lock, x: c.wl_fixed_t, y: c.wl_fixed_t) bool {
+        const o = l.pointer_output orelse return false;
+        var at = [2]i32{
+            o.x + @as(i32, @intFromFloat(@floor(c.wl_fixed_to_double(x)))),
+            o.y + @as(i32, @intFromFloat(@floor(c.wl_fixed_to_double(y)))),
+        };
+        if (l.pointer_on_panel) {
+            at[0] += o.panel_pos[0];
+            at[1] += o.panel_pos[1];
+        }
+        const last = l.pointer_at;
+        l.pointer_at = at;
+        return if (last) |p| p[0] != at[0] or p[1] != at[1] else false;
+    }
+
     fn onPointerEnter(data: ?*anyopaque, _: ?*c.struct_wl_pointer, serial: u32, surface: ?*c.struct_wl_surface, x: c.wl_fixed_t, y: c.wl_fixed_t) callconv(.c) void {
         const l: *Lock = @ptrCast(@alignCast(data));
         if (l.cursor_device) |d| c.wp_cursor_shape_device_v1_set_shape(d, serial, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
         l.pointer_output = l.outputOf(surface);
         l.pointer_on_panel = if (l.pointer_output) |o| o.panel == surface else false;
+        const moved = l.track(x, y);
         const p = l.panelPoint(x, y);
-        l.send(.{ .motion = .{ .x = p[0], .y = p[1] } });
+        l.send(if (moved) .{ .motion = .{ .x = p[0], .y = p[1] } } else .{ .enter = .{ .x = p[0], .y = p[1] } });
     }
 
     fn onPointerLeave(data: ?*anyopaque, _: ?*c.struct_wl_pointer, _: u32, _: ?*c.struct_wl_surface) callconv(.c) void {
@@ -615,6 +657,7 @@ pub const Lock = struct {
 
     fn onPointerMotion(data: ?*anyopaque, _: ?*c.struct_wl_pointer, _: u32, x: c.wl_fixed_t, y: c.wl_fixed_t) callconv(.c) void {
         const l: *Lock = @ptrCast(@alignCast(data));
+        _ = l.track(x, y);
         const p = l.panelPoint(x, y);
         l.send(.{ .motion = .{ .x = p[0], .y = p[1] } });
     }

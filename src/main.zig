@@ -21,6 +21,8 @@ const log = std.log.scoped(.waystep_lock);
 
 /// The password is cleared after this many seconds without typing.
 const clear_after = 10;
+/// The panel hides after this many seconds without input.
+const hide_after = 15;
 
 const App = struct {
     lock: *Lock,
@@ -33,7 +35,17 @@ const App = struct {
     rendering: bool = false,
     wake_fd: c_int,
     clear_fd: c_int,
+    hide_fd: c_int,
     signal_fd: c_int,
+
+    /// Input: the panel shows, and hides again `hide_after` seconds after
+    /// the last input.
+    fn wake(app: *App) void {
+        app.lock.showPanel(true);
+        var spec = std.mem.zeroes(c.struct_itimerspec);
+        spec.it_value.tv_sec = hide_after;
+        _ = c.timerfd_settime(app.hide_fd, 0, &spec, null);
+    }
 
     fn canSubmit(app: *const App) bool {
         return app.pw.len > 0 and !app.panel.checking and app.auth.request_fd >= 0;
@@ -112,18 +124,29 @@ const App = struct {
     fn input(ctx: *anyopaque, ev: lock_mod.Input) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         const u = &app.panel.ui;
+        const hidden = !app.lock.panel_visible;
+        switch (ev) {
+            .motion, .press, .key => app.wake(),
+            else => {},
+        }
         const e: toolkit.widgets.Event = switch (ev) {
+            .enter => |m| blk: {
+                u.mx = m.x;
+                u.my = m.y;
+                break :blk .motion;
+            },
             .motion => |m| blk: {
                 u.mx = m.x;
                 u.my = m.y;
                 break :blk .motion;
             },
+            // A click on the hidden panel only shows it.
+            .press => |p| if (hidden) return else .{ .press = .{ .button = p.button, .time = p.time } },
             .leave => blk: {
                 u.mx = -1;
                 u.my = -1;
                 break :blk .motion;
             },
-            .press => |p| .{ .press = .{ .button = p.button, .time = p.time } },
             .release => |b| .{ .release = b },
             .key => |k| return app.key(k.sym, k.mods, k.utf8),
             .modifiers => {
@@ -206,6 +229,19 @@ const App = struct {
         app.pw.clear();
         app.panel.sync(&app.pw);
         app.lock.redraw();
+    }
+
+    /// No input for `hide_after` seconds: the panel hides, taking the
+    /// password with it, unless a check is running.
+    fn onHide(ctx: *anyopaque) void {
+        const app: *App = @ptrCast(@alignCast(ctx));
+        var n: u64 = 0;
+        _ = c.read(app.hide_fd, &n, 8);
+        if (app.panel.checking) return app.wake();
+        app.pw.clear();
+        app.panel.sync(&app.pw);
+        app.armClear(false);
+        app.lock.showPanel(false);
     }
 
     /// SIGUSR1: unlock without a password.
@@ -325,6 +361,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
         .back = undefined,
         .wake_fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK),
         .clear_fd = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_CLOEXEC | c.TFD_NONBLOCK),
+        .hide_fd = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_CLOEXEC | c.TFD_NONBLOCK),
         .signal_fd = c.signalfd(-1, &mask, c.SFD_CLOEXEC | c.SFD_NONBLOCK),
     };
     app.back.init(&store, app.wake_fd);
@@ -347,6 +384,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
         .{ .fd = &app.wake_fd, .ready = App.onWake },
         .{ .fd = &app.auth.reply_fd, .ready = App.onReply },
         .{ .fd = &app.clear_fd, .ready = App.onClear },
+        .{ .fd = &app.hide_fd, .ready = App.onHide },
         .{ .fd = &app.signal_fd, .ready = App.onSignal },
     };
     return switch (app.lock.run(&watches)) {
