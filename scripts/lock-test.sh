@@ -124,6 +124,10 @@ cp "$TMP/lock.log" "$ART/lock-test.log"
 STATUS=0
 timeout 10 "$LOCK" -f || STATUS=$?
 check "-f returns 0 once locked" 0 "$STATUS"
+# Moving the pointer onto a lock surface whose panel has never been
+# shown there must not end the lock.
+ctl motion 200 200
+sleep 1
 # Matched by this build's path, so a lock from another session is left alone.
 DPID=$(pgrep -n -f "^$LOCK -f$" || true)
 check "-f leaves the lock running" yes "$([ -n "$DPID" ] && echo yes || echo no)"

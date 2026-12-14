@@ -115,6 +115,8 @@ pub const Output = struct {
     panel: ?*c.struct_wl_surface = null,
     subsurface: ?*c.struct_wl_subsurface = null,
     panel_viewport: ?*c.struct_wp_viewport = null,
+    /// Where the panel's subsurface was last placed; nowhere until it is
+    /// first painted (see `Lock.panelOrigin` for where it belongs).
     panel_pos: [2]i32 = .{ std.math.minInt(i32), 0 },
 
     /// The size the lock surface was configured to, logical pixels.
@@ -423,7 +425,7 @@ pub const Lock = struct {
         buf.busy = true;
         c.wl_surface_commit(panel);
 
-        const pos = [2]i32{ @divTrunc(o.width - @as(i32, @intCast(lw)), 2), @divTrunc(o.height - @as(i32, @intCast(lh)), 2) };
+        const pos = l.panelOrigin(o);
         if (pos[0] != o.panel_pos[0] or pos[1] != o.panel_pos[1]) {
             o.panel_pos = pos;
             if (o.subsurface) |sub| c.wl_subsurface_set_position(sub, pos[0], pos[1]);
@@ -609,13 +611,22 @@ pub const Lock = struct {
         .axis_relative_direction = null,
     };
 
+    /// Where the panel belongs on `o`: centred, whether or not it has
+    /// been painted there yet.
+    fn panelOrigin(l: *const Lock, o: *const Output) [2]i32 {
+        const size = l.handler.size(l.handler.ctx);
+        return .{ @divTrunc(o.width - @max(1, size[0]), 2), @divTrunc(o.height - @max(1, size[1]), 2) };
+    }
+
     /// A surface coordinate relative to the pointer's output's panel.
+    /// The pointer may be over an output whose panel has never shown.
     fn panelPoint(l: *const Lock, x: c.wl_fixed_t, y: c.wl_fixed_t) [2]i32 {
         const px: i32 = @intFromFloat(@floor(c.wl_fixed_to_double(x)));
         const py: i32 = @intFromFloat(@floor(c.wl_fixed_to_double(y)));
         const o = l.pointer_output orelse return .{ -1, -1 };
         if (l.pointer_on_panel) return .{ px, py };
-        return .{ px - o.panel_pos[0], py - o.panel_pos[1] };
+        const at = l.panelOrigin(o);
+        return .{ px - at[0], py - at[1] };
     }
 
     /// Records where the pointer is in the layout; returns whether it
