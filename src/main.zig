@@ -168,6 +168,7 @@ const App = struct {
             },
         }
         u.end();
+        app.lock.setCursor(@intFromEnum(u.cursor));
         if (u.changed or e != .motion) app.lock.redraw();
         u.changed = false;
     }

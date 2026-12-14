@@ -181,6 +181,9 @@ pub const Lock = struct {
     pointer: ?*c.struct_wl_pointer = null,
     keyboard: ?*c.struct_wl_keyboard = null,
     cursor_device: ?*c.struct_wp_cursor_shape_device_v1 = null,
+    /// The last pointer enter's serial, and the shape shown since.
+    enter_serial: u32 = 0,
+    cursor_shape: u32 = 0,
     /// The output the pointer is on, and whether it is over the panel.
     pointer_output: ?*Output = null,
     pointer_on_panel: bool = false,
@@ -273,6 +276,15 @@ pub const Lock = struct {
     /// Shows `o`'s background again, as after it was rendered.
     pub fn showBackground(_: *Lock, o: *Output) void {
         o.back_dirty = true;
+    }
+
+    /// Shows the cursor-shape-v1 pointer shape `shape`, such as the
+    /// I-beam the toolkit asks for over the password field.
+    pub fn setCursor(l: *Lock, shape: u32) void {
+        if (shape == l.cursor_shape or l.pointer_output == null) return;
+        const d = l.cursor_device orelse return;
+        l.cursor_shape = shape;
+        c.wp_cursor_shape_device_v1_set_shape(d, l.enter_serial, shape);
     }
 
     /// Whether Caps Lock is on.
@@ -625,8 +637,10 @@ pub const Lock = struct {
 
     fn onPointerEnter(data: ?*anyopaque, _: ?*c.struct_wl_pointer, serial: u32, surface: ?*c.struct_wl_surface, x: c.wl_fixed_t, y: c.wl_fixed_t) callconv(.c) void {
         const l: *Lock = @ptrCast(@alignCast(data));
-        if (l.cursor_device) |d| c.wp_cursor_shape_device_v1_set_shape(d, serial, c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
         l.pointer_output = l.outputOf(surface);
+        l.enter_serial = serial;
+        l.cursor_shape = 0;
+        l.setCursor(c.WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
         l.pointer_on_panel = if (l.pointer_output) |o| o.panel == surface else false;
         const moved = l.track(x, y);
         const p = l.panelPoint(x, y);
