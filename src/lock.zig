@@ -13,13 +13,14 @@
 const std = @import("std");
 const c = @import("c");
 const toolkit = @import("toolkit");
-const font = toolkit.font;
 const Blurred = @import("blur.zig").Blurred;
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.lock);
 
-pub const Mods = toolkit.widgets.Mods;
+const ui = toolkit.ui;
+
+pub const Mods = ui.Mods;
 
 pub const Input = union(enum) {
     /// The pointer came onto a surface, relative to the panel. Not the
@@ -35,20 +36,13 @@ pub const Input = union(enum) {
     modifiers,
 };
 
-/// What a paint draws into: the panel's logical canvas.
-pub const Frame = struct {
-    cv: font.Canvas,
-
-    /// The widgets' `image`, unused: the panel shows no pictures.
-    pub fn image(_: *Frame, _: font.Canvas, _: *toolkit.raster.Image, _: i32, _: i32, _: i32, _: i32) void {}
-};
-
 /// What the lock tells the application.
 pub const Handler = struct {
     ctx: *anyopaque,
     /// The panel's size in logical pixels.
     size: *const fn (ctx: *anyopaque) [2]i32,
-    paint: *const fn (ctx: *anyopaque, frame: *Frame) void,
+    /// Paint the panel on `surface`, in logical pixels.
+    paint: *const fn (ctx: *anyopaque, surface: ui.Context.Surface) void,
     input: *const fn (ctx: *anyopaque, ev: Input) void,
     /// Outputs came, went, moved or changed size.
     outputs: *const fn (ctx: *anyopaque) void,
@@ -206,6 +200,9 @@ pub const Lock = struct {
     repeat_delay: i32 = 600,
 
     handler: Handler,
+    /// The panel's pictures at other sizes; it has none, but a paint
+    /// needs somewhere to keep them.
+    image_cache: ui.Paint.ImageCache = .{ .gpa = gpa },
 
     /// Connects and finds what locking needs. Nothing is locked yet.
     pub fn connect(handler: Handler) !*Lock {
@@ -398,29 +395,16 @@ pub const Lock = struct {
         const size = l.handler.size(l.handler.ctx);
         const lw: u32 = @intCast(@max(1, size[0]));
         const lh: u32 = @intCast(@max(1, size[1]));
-        const s = o.scale();
-        const dw: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(lw)) * s));
-        const dh: i32 = @intFromFloat(@round(@as(f32, @floatFromInt(lh)) * s));
+        var p = ui.Paint.init(gpa, lw, lh, o.scale(), &l.image_cache) catch return;
+        defer p.deinit();
+        const dw: i32 = @intCast(p.deviceWidth());
+        const dh: i32 = @intCast(p.deviceHeight());
         const buf = pick(l.shm.?, &o.panel_bufs, dw, dh) orelse return;
         o.dirty = false;
-
-        const pixels = gpa.alloc(u8, @as(usize, lw) * lh * 4) catch return;
-        defer gpa.free(pixels);
-        @memset(pixels, 0xff);
-        var dlog: font.DeviceLog = .{ .gpa = gpa };
-        defer dlog.deinit();
-        var frame: Frame = .{ .cv = .{ .width = lw, .height = lh, .pixels = pixels, .log = if (s != 1) &dlog else null } };
-        l.handler.paint(l.handler.ctx, &frame);
-        if (s == 1) {
-            toXrgb(buf.data, pixels);
-        } else {
-            const dev = gpa.alloc(u8, buf.data.len) catch return;
-            defer gpa.free(dev);
-            const cv: font.Canvas = .{ .width = @intCast(dw), .height = @intCast(dh), .pixels = dev, .scale = s };
-            upscale(pixels, lw, lh, dev, @intCast(dw), s, 0, 0, @intCast(dw), @intCast(dh));
-            dlog.replay(cv, 0, 0);
-            toXrgb(buf.data, dev);
-        }
+        l.handler.paint(l.handler.ctx, p.surface());
+        p.flush(null);
+        p.output(buf.data);
+        l.image_cache.sweep();
         c.wl_surface_attach(panel, buf.wl, 0, 0);
         if (o.panel_viewport) |v| c.wp_viewport_set_destination(v, @intCast(lw), @intCast(lh));
         c.wl_surface_damage_buffer(panel, 0, 0, dw, dh);
@@ -768,38 +752,3 @@ pub const Lock = struct {
         _ = c.timerfd_settime(l.repeat_fd, 0, &spec, null);
     }
 };
-
-/// RGBA bytes to XRGB8888 (B, G, R, X in memory).
-fn toXrgb(dst: []u8, src: []const u8) void {
-    const n = @min(src.len, dst.len) / 4;
-    for (0..n) |i| {
-        const v = std.mem.readInt(u32, src[i * 4 ..][0..4], .little);
-        const out = 0xff000000 | (v & 0x00ff00) | ((v >> 16) & 0xff) | ((v & 0xff) << 16);
-        std.mem.writeInt(u32, dst[i * 4 ..][0..4], out, .little);
-    }
-}
-
-/// Each device pixel from (x0, y0) to (x1, y1) takes the logical pixel it
-/// falls in. The control centre's window.zig does the same.
-fn upscale(src: []const u8, sw: u32, sh: u32, dst: []u8, dw: u32, s: f32, x0: u32, y0: u32, x1: u32, y1: u32) void {
-    if (x0 >= x1 or y0 >= y1) return;
-    const n = x1 - x0;
-    const cols = gpa.alloc(u32, n) catch return;
-    defer gpa.free(cols);
-    for (cols, x0..) |*col, x| col.* = @min(sw - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(x)) / s)));
-    const src32: [*]const u32 = @ptrCast(@alignCast(src.ptr));
-    const dst32: [*]u32 = @ptrCast(@alignCast(dst.ptr));
-    var prev: ?struct { sy: u32, y: u32 } = null;
-    var y: u32 = y0;
-    while (y < y1) : (y += 1) {
-        const sy = @min(sh - 1, @as(u32, @intFromFloat(@as(f32, @floatFromInt(y)) / s)));
-        const row = dst32[@as(usize, y) * dw + x0 ..][0..n];
-        if (prev) |p| if (p.sy == sy) {
-            @memcpy(row, dst32[@as(usize, p.y) * dw + x0 ..][0..n]);
-            continue;
-        };
-        const srow = src32[@as(usize, sy) * sw ..];
-        for (row, cols) |*d, col| d.* = srow[col];
-        prev = .{ .sy = sy, .y = y };
-    }
-}

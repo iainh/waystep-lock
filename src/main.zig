@@ -112,10 +112,10 @@ const App = struct {
         return app.panel.size();
     }
 
-    fn paint(ctx: *anyopaque, frame: *lock_mod.Frame) void {
+    fn paint(ctx: *anyopaque, surface: toolkit.ui.Context.Surface) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         const u = &app.panel.ui;
-        u.begin(.none, frame);
+        u.begin(.none, surface);
         _ = app.panel.pass(app.canSubmit());
         u.end();
         u.changed = false;
@@ -129,22 +129,19 @@ const App = struct {
             .motion, .press, .key => app.wake(),
             else => {},
         }
-        const e: toolkit.widgets.Event = switch (ev) {
+        const e: toolkit.ui.Event = switch (ev) {
             .enter => |m| blk: {
-                u.mx = m.x;
-                u.my = m.y;
+                u.pointer = .{ .x = m.x, .y = m.y };
                 break :blk .motion;
             },
             .motion => |m| blk: {
-                u.mx = m.x;
-                u.my = m.y;
+                u.pointer = .{ .x = m.x, .y = m.y };
                 break :blk .motion;
             },
             // A click on the hidden panel only shows it.
             .press => |p| if (hidden) return else .{ .press = .{ .button = p.button, .time = p.time } },
             .leave => blk: {
-                u.mx = -1;
-                u.my = -1;
+                u.pointer = .{ .x = -1, .y = -1 };
                 break :blk .motion;
             },
             .release => |b| .{ .release = b },
@@ -267,7 +264,7 @@ fn userName() []const u8 {
 
 /// The desktop's font from GTK's settings, as the control centre uses;
 /// else WINGs' default.
-fn fontConfig(store: *Store) toolkit.wings.FontConfig {
+fn fontConfig(store: *Store) toolkit.ui.FontConfig {
     return toolkit.gtk_settings.fontConfig(gpa, store.io, store.env, store.home()) orelse .{};
 }
 

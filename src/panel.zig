@@ -2,28 +2,26 @@
 //! the Unlock button and one status line, drawn with WayStep's toolkit
 //! widgets in its Haiku-style look.
 //!
-//! The field on screen is a secure `wings.TextField` that holds one
+//! The field on screen is a secure `ui.TextField` that holds one
 //! placeholder byte per character of the password, never the password
 //! itself; the keys edit the `Password` and the field is set to match.
 
 const std = @import("std");
-const c = @import("c");
 const toolkit = @import("toolkit");
-const wings = toolkit.wings;
-const lock_mod = @import("lock.zig");
+const ui = toolkit.ui;
 const Password = @import("password.zig").Password;
 
-pub const Ui = toolkit.widgets.Ui(lock_mod.Frame);
-const Rect = toolkit.widgets.Rect;
+const gpa = std.heap.c_allocator;
+const Rect = ui.Rect;
 
 const pad = 20;
 const min_width = 380;
-const field_id = Ui.id("password", 0);
-const button_id = Ui.id("unlock", 0);
+const field_id = ui.Id.of("password", 0);
+const button_id = ui.Id.of("unlock", 0);
 
 pub const Panel = struct {
-    ui: Ui,
-    field: wings.TextField,
+    ui: ui.Context,
+    field: ui.TextField,
     /// Who is locked out: the full name, else the login name.
     name: []const u8,
     /// A check is running.
@@ -36,21 +34,40 @@ pub const Panel = struct {
     caps_lock: bool = false,
     layout: ?[]const u8 = null,
 
-    pub fn init(lib: *toolkit.font.Library, config: wings.FontConfig, name: []const u8) !Panel {
-        const ui = try Ui.init(lib, config);
-        var field = wings.TextField.init(ui.scr.normal_font, .{});
+    pub fn init(lib: *toolkit.font.Library, config: ui.FontConfig, name: []const u8) !Panel {
+        const u = try ui.Context.init(gpa, lib, config);
+        // The field's height places its text; `textField` moves it to
+        // its rectangle each pass but keeps that.
+        var field = ui.TextField.init(u.theme.fonts.normal, .{ .h = u.theme.metrics.field_height });
         field.secure = true;
-        field.focused = true;
-        return .{ .ui = ui, .field = field, .name = name };
+        return .{ .ui = u, .field = field, .name = name };
     }
 
     /// The panel's size in logical pixels, from the fonts.
     pub fn size(p: *const Panel) [2]i32 {
-        const u = &p.ui;
-        const title_h: i32 = @intCast(u.title_font.height);
-        const w = @max(min_width, wings.textWidth(u.title_font, p.name) + 2 * pad);
-        const h = pad + title_h + 4 + u.lineH() + 16 + u.buttonH() + 10 + u.lineH() + pad;
+        const t = &p.ui.theme;
+        const m = t.metrics;
+        const title_h: i32 = @intCast(t.title.height);
+        const w = @max(min_width, p.ui.textWidth(t.title, p.name) + 2 * pad);
+        const h = pad + title_h + 4 + m.line_height + 16 + m.button_height + 10 + m.line_height + pad;
         return .{ w, h };
+    }
+
+    /// Where the field, the button and the status line go.
+    const Places = struct { field: Rect, button: Rect, status_y: i32 };
+
+    fn places(p: *const Panel) Places {
+        const t = &p.ui.theme;
+        const w = p.size()[0];
+        const y = pad + @as(i32, @intCast(t.title.height)) + 4 + t.metrics.line_height + 16;
+        const bw = p.ui.buttonWidth("Unlock", 80);
+        const fh = t.metrics.field_height;
+        const bh = t.metrics.button_height;
+        return .{
+            .field = .{ .x = pad, .y = y + @divTrunc(bh - fh, 2), .w = w - 2 * pad - bw - 8, .h = fh },
+            .button = .{ .x = w - pad - bw, .y = y, .w = bw, .h = bh },
+            .status_y = y + bh + 10,
+        };
     }
 
     /// Sets the field to show `pw` as placeholders, cursor included.
@@ -58,7 +75,7 @@ pub const Panel = struct {
         var buf: [Password.max_chars]u8 = undefined;
         const n = @min(pw.chars(), buf.len);
         @memset(buf[0..n], 'x');
-        p.field.setText(buf[0..n]);
+        p.field.setText(gpa, buf[0..n]) catch {};
         const cur = pw.cursorChar();
         p.field.select(cur, cur);
     }
@@ -81,37 +98,36 @@ pub const Panel = struct {
     /// event (keys are handled by the caller) and paints when painting.
     pub fn pass(p: *Panel, can_submit: bool) Action {
         const u = &p.ui;
+        const t = &u.theme;
+        const pal = &t.palette;
         var action: Action = .none;
         const sz = p.size();
         const w = sz[0];
         const h = sz[1];
-        u.fill(.{ .w = w, .h = h }, wings.gray);
-        if (u.painting) {
-            wings.rectangle(u.cv(), 0, 0, w - 1, h - 1, wings.outline);
-            wings.line(u.cv(), 1, 1, w - 2, 1, wings.white);
-            wings.line(u.cv(), 1, 1, 1, h - 2, wings.white);
+        const all: Rect = .{ .w = w, .h = h };
+        u.fill(all, pal.gray);
+        if (u.painting()) {
+            const cv = u.canvas();
+            cv.outline(all, pal.outline);
+            cv.fill(.{ .x = 1, .y = 1, .w = w - 2, .h = 1 }, pal.white);
+            cv.fill(.{ .x = 1, .y = 1, .w = 1, .h = h - 2 }, pal.white);
         }
-        var y: i32 = pad;
-        u.text(u.title_font, pad, y, wings.black, p.name);
-        y += @as(i32, @intCast(u.title_font.height)) + 4;
-        u.text(u.scr.normal_font, pad, y, wings.black, "This computer is locked.");
-        y += u.lineH() + 16;
+        u.text(t.title, pad, pad, pal.black, p.name);
+        u.text(t.fonts.normal, pad, pad + @as(i32, @intCast(t.title.height)) + 4, pal.black, "This computer is locked.");
 
-        const label = "Unlock";
-        const bw = u.buttonW(label, 80);
-        const fh = u.fieldH();
-        const bh = u.buttonH();
-        const field: Rect = .{ .x = pad, .y = y + @divTrunc(bh - fh, 2), .w = w - 2 * pad - bw - 8, .h = fh };
-        p.field.rect = field;
-        if (u.pressIn(field_id, field)) |at| action = .{ .place_cursor = p.field.pointToCursor(at[0] - field.x) };
-        _ = u.released(field_id);
-        if (u.painting) p.field.paint(u.cv());
-        if (u.button(button_id, .{ .x = w - pad - bw, .y = y, .w = bw, .h = bh }, label, can_submit)) action = .submit;
-        y += bh + 10;
+        const at = p.places();
+        // The field always has the keyboard; the caller gives it the
+        // keys. A click in it moves the cursor.
+        u.focus = field_id;
+        const before = p.field.cursor;
+        _ = u.textField(field_id, &p.field, at.field, .{}) catch {};
+        if (p.field.cursor != before or p.field.anchor != p.field.cursor) action = .{ .place_cursor = p.field.cursor };
+        if (u.button(button_id, at.button, "Unlock", .{ .enabled = can_submit })) action = .submit;
 
         var buf: [128]u8 = undefined;
-        const col: toolkit.widgets.Rgb = if (p.wrong or p.trouble != null) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else wings.black;
-        u.text(u.scr.normal_font, pad, y, col, p.status(&buf));
+        const col: ui.Color = if (p.wrong or p.trouble != null) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
+        u.text(t.fonts.normal, pad, at.status_y, col, p.status(&buf));
         return action;
     }
 };
+
