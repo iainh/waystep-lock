@@ -402,4 +402,5 @@ test {
     _ = @import("password.zig");
     _ = @import("auth.zig");
     _ = @import("blur.zig");
+    _ = @import("panel.zig");
 }

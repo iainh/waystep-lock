@@ -72,6 +72,9 @@ pub const Panel = struct {
 
     /// Sets the field to show `pw` as placeholders, cursor included.
     pub fn sync(p: *Panel, pw: *const Password) void {
+        // The field scrolls to show the cursor by its width, which it
+        // needs before the panel has been shown.
+        p.field.rect = p.places().field;
         var buf: [Password.max_chars]u8 = undefined;
         const n = @min(pw.chars(), buf.len);
         @memset(buf[0..n], 'x');
@@ -131,3 +134,18 @@ pub const Panel = struct {
     }
 };
 
+test "what is typed before the panel first shows is all drawn" {
+    var lib = try toolkit.font.Library.init(gpa, .{});
+    defer lib.deinit();
+    var p = try Panel.init(&lib, .{}, "Someone");
+    defer p.ui.deinit();
+    defer p.field.deinit(gpa);
+    var pw = try Password.init();
+    defer pw.deinit();
+    for ("abc") |ch| {
+        pw.insert(&.{ch});
+        p.sync(&pw);
+    }
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("***", p.field.shown(p.field.view_position, p.field.text.items.len, &buf));
+}
