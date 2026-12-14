@@ -552,11 +552,14 @@ pub const Lock = struct {
         .enter = onEnter,
         .leave = onLeave,
         .preferred_buffer_scale = onPreferredScale,
-        .preferred_buffer_transform = null,
+        .preferred_buffer_transform = onPreferredTransform,
     };
 
     fn onEnter(_: ?*anyopaque, _: ?*c.struct_wl_surface, _: ?*c.struct_wl_output) callconv(.c) void {}
     fn onLeave(_: ?*anyopaque, _: ?*c.struct_wl_surface, _: ?*c.struct_wl_output) callconv(.c) void {}
+
+    /// Buffers are drawn untransformed; the compositor rotates them.
+    fn onPreferredTransform(_: ?*anyopaque, _: ?*c.struct_wl_surface, _: u32) callconv(.c) void {}
 
     fn onPreferredScale(data: ?*anyopaque, _: ?*c.struct_wl_surface, factor: i32) callconv(.c) void {
         const o: *Output = @ptrCast(@alignCast(data));
