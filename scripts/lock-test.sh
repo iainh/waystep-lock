@@ -132,3 +132,15 @@ sleep 1
 DPID=$(pgrep -n -f "^$LOCK -f$" || true)
 check "-f leaves the lock running" yes "$([ -n "$DPID" ] && echo yes || echo no)"
 [ -n "$DPID" ] && kill -USR1 "$DPID"
+
+# A gradient comes from WayStep's code as one column to stretch over the
+# layout; the second output shows its part, not the plain dark grey.
+"$WS/zig-out/bin/waystep-wdwrite" WindowMaker WorkspaceBack '(vgradient, red, blue)'
+"$LOCK" >/dev/null 2>&1 &
+PID=$!
+sleep 3
+ctl capture "$ART/lock-gradient.png"
+kill -USR1 $PID
+wait $PID || true
+check "a gradient covers the second output" no \
+	"$([ "$(python3 -I "$ROOT/scripts/pixel.py" "$ART/lock-gradient.png" 2300 100)" = 303030 ] && echo yes || echo no)"

@@ -155,13 +155,23 @@ fn render(job: *Job, out: *std.ArrayList(Result)) void {
     for (heads, job.areas) |*h, a| h.* = .{ .x = a.x - x0, .y = a.y - y0, .width = a.w, .height = a.h };
     // Nearest-pixel scaling: the blur hides the difference, and it is
     // several times faster than SmoothWorkspaceBack's filter.
-    const img = toolkit.wsback.render(gpa, job.texture, .{
-        .width = @intCast(x1 - x0),
-        .height = @intCast(y1 - y0),
+    const width: u32 = @intCast(x1 - x0);
+    const height: u32 = @intCast(y1 - y0);
+    const rendered = toolkit.wsback.render(gpa, job.texture, .{
+        .width = width,
+        .height = height,
         .heads = heads,
         .smooth = false,
         .loader = .{ .ctx = job, .load = Job.load },
     }) orelse return;
+    defer rendered.release();
+    // A solid or gradient background comes back as one row or column
+    // to stretch over the layout: each output's part is cut from the
+    // whole.
+    const img = if (rendered.width == width and rendered.height == height)
+        rendered.retain()
+    else
+        raster.makeTiledImage(rendered, width, height) catch return;
     defer img.release();
     const ch: usize = img.channels();
     const stride = @as(usize, img.width) * ch;
