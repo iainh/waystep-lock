@@ -48,7 +48,9 @@ pub const Panel = struct {
         const t = &p.ui.theme;
         const m = t.metrics;
         const title_h: i32 = @intCast(t.title.height);
-        const w = @max(min_width, p.ui.textWidth(t.title, p.name) + 2 * pad);
+        var buf: [128]u8 = undefined;
+        const text_w = @max(p.ui.textWidth(t.title, p.name), p.ui.textWidth(null, p.status(&buf)));
+        const w = @max(min_width, text_w + 2 * pad);
         const h = pad + title_h + 4 + m.line_height + 16 + m.button_height + 10 + m.line_height + pad;
         return .{ w, h };
     }
@@ -87,8 +89,10 @@ pub const Panel = struct {
         if (p.checking) return "Checking\u{2026}";
         if (p.trouble) |t| return t;
         if (p.wrong) {
-            if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.", .{p.failed}) catch "Wrong password.";
-            return "Wrong password.";
+            // Caps Lock is the likeliest reason, so it shows too.
+            const caps = if (p.caps_lock) " Caps Lock is on." else "";
+            if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.{s}", .{ p.failed, caps }) catch "Wrong password.";
+            return std.fmt.bufPrint(buf, "Wrong password.{s}", .{caps}) catch "Wrong password.";
         }
         if (p.caps_lock) return "Caps Lock is on.";
         if (p.layout) |l| return std.fmt.bufPrint(buf, "Keyboard layout: {s}", .{l}) catch "";
