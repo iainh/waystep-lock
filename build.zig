@@ -1,6 +1,7 @@
 const std = @import("std");
 
-/// Libraries waystep-lock and wstk link (pkg-config).
+/// Libraries waystep-lock links (pkg-config), with the headers of the
+/// "c" module it shares with wstk, which links its own.
 const system_libs = [_][]const u8{
     "wayland-client",
     "xkbcommon",
@@ -8,10 +9,6 @@ const system_libs = [_][]const u8{
     "fontconfig",
     "libpng",
     "libjpeg",
-    // wstk's image decoders (src/render/raster/codec.c).
-    "libtiff-4",
-    "libwebp",
-    "librsvg-2.0",
     "pam",
 };
 
@@ -73,15 +70,8 @@ pub fn build(b: *std.Build) void {
     });
     const build_options_mod = b.createModule(.{ .root_source_file = build_options });
 
-    const toolkit = b.createModule(.{
-        .root_source_file = wstk.path("src/wstk.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .imports = &.{.{ .name = "c", .module = c_mod }},
-    });
-    for (system_libs) |lib| toolkit.linkSystemLibrary(lib, .{});
-    toolkit.addCSourceFile(.{ .file = wstk.path("src/render/raster/codec.c") });
+    const toolkit = wstk.module("wstk");
+    toolkit.addImport("c", c_mod);
 
     const mod = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
