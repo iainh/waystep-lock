@@ -43,10 +43,10 @@ to unlock.
 
 ## Building
 
-It builds against a WayStep source tree beside this one (`../waystep`,
-see `build.zig.zon`), whose `src/toolkit.zig` provides the widgets,
+It builds against [wstk](https://github.com/iainh/wstk), the WayStep Toolkit, checked out beside this
+tree (`../wstk`, see `build.zig.zon`), which provides the widgets,
 fonts, images, defaults domains and workspace backgrounds. Beyond
-WayStep's own requirements it needs `wayland-client`,
+wstk's requirements it needs `wayland-client`,
 `wayland-protocols` and PAM (Linux-PAM or OpenPAM).
 
 ```sh
