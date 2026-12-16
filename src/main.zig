@@ -12,7 +12,7 @@ const Lock = lock_mod.Lock;
 const Password = @import("password.zig").Password;
 const Auth = @import("auth.zig").Auth;
 const Panel = @import("panel.zig").Panel;
-const Store = @import("store.zig").Store;
+const Store = toolkit.store.Store;
 const background = @import("background.zig");
 const Background = background.Background;
 
@@ -348,7 +348,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
 
     toolkit.proplist.setCaseSensitive(false);
     const app = try gpa.create(App);
-    var store = Store.init(gpa, init.io, init.environ_map);
+    var store = Store.init(gpa, init.io, init.environ_map, .{ .prog = "waystep-lock", .version = build_options.version, .pkgdatadir = build_options.pkgdatadir, .pkgconfdir = build_options.pkgconfdir });
     const lib = try gpa.create(toolkit.font.Library);
     lib.* = try toolkit.font.Library.init(gpa, .{});
     app.* = .{
