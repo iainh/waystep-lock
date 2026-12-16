@@ -7,8 +7,8 @@ const std = @import("std");
 const c = @import("c");
 const toolkit = @import("toolkit");
 const build_options = @import("build_options");
-const lock_mod = @import("lock.zig");
-const Lock = lock_mod.Lock;
+const lock_mod = toolkit.lock.display;
+const Lock = lock_mod.Display;
 const Password = toolkit.lock.password.Password;
 const Auth = @import("auth.zig").Auth;
 const Panel = @import("panel.zig").Panel;
@@ -41,7 +41,7 @@ const App = struct {
     /// Input: the panel shows, and hides again `hide_after` seconds after
     /// the last input.
     fn wake(app: *App) void {
-        app.lock.showPanel(true);
+        app.lock.setAlpha(.panel, 1);
         var spec = std.mem.zeroes(c.struct_itimerspec);
         spec.it_value.tv_sec = hide_after;
         _ = c.timerfd_settime(app.hide_fd, 0, &spec, null);
@@ -112,19 +112,20 @@ const App = struct {
         return app.panel.size();
     }
 
-    fn paint(ctx: *anyopaque, surface: toolkit.ui.Context.Surface) void {
+    fn paint(ctx: *anyopaque, pt: *toolkit.ui.Paint) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         const u = &app.panel.ui;
-        u.begin(.none, surface);
+        u.begin(.none, pt.surface());
         _ = app.panel.pass(app.canSubmit());
         u.end();
         u.changed = false;
+        pt.flush(null);
     }
 
     fn input(ctx: *anyopaque, ev: lock_mod.Input) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         const u = &app.panel.ui;
-        const hidden = !app.lock.panel_visible;
+        const hidden = app.lock.alphaOf(.panel) == 0;
         switch (ev) {
             .motion, .press, .key => app.wake(),
             else => {},
@@ -168,7 +169,7 @@ const App = struct {
             },
         }
         u.end();
-        app.lock.setCursor(@intFromEnum(u.cursor));
+        app.lock.setCursor(u.cursor);
         if (u.changed or e != .motion) app.lock.redraw();
         u.changed = false;
     }
@@ -239,7 +240,7 @@ const App = struct {
         app.pw.clear();
         app.panel.sync(&app.pw);
         app.armClear(false);
-        app.lock.showPanel(false);
+        app.lock.setAlpha(.panel, 0);
     }
 
     /// SIGUSR1: unlock without a password.
@@ -368,6 +369,8 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
 
     app.lock = try Lock.connect(.{ .ctx = app, .size = App.size, .paint = App.paint, .input = App.input, .outputs = App.outputs });
     app.lock.colour = app.back.colour;
+    // The panel shows at the first input.
+    app.lock.setAlpha(.panel, 0);
     if (app.lock.outputs.items.len == 0) return error.NoOutputs;
     try app.lock.lockSession();
 
