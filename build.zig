@@ -1,14 +1,8 @@
 const std = @import("std");
+const wstk_build = @import("wstk");
 
-/// Libraries waystep-lock links (pkg-config), with the headers of the
-/// "c" module it shares with wstk, which links its own.
+/// Libraries waystep-lock links (pkg-config) beyond wstk's.
 const system_libs = [_][]const u8{
-    "wayland-client",
-    "xkbcommon",
-    "freetype2",
-    "fontconfig",
-    "libpng",
-    "libjpeg",
     "pam",
 };
 
@@ -26,31 +20,6 @@ pub fn build(b: *std.Build) void {
     const pkgdatadir = b.pathJoin(&.{ datadir, "waystep" });
     const pkgconfdir = b.pathJoin(&.{ sysconfdir, "waystep" });
 
-    // Client protocol headers and glue code.
-    const protocols_dir = b.run(&.{ "pkg-config", "--variable=pkgdatadir", "wayland-protocols" });
-    const wp = std.mem.trimEnd(u8, protocols_dir, "\n");
-    const proto_dir = b.addWriteFiles();
-    const protocols = [_]struct { []const u8, []const u8 }{
-        .{ "staging/ext-session-lock/ext-session-lock-v1.xml", "ext-session-lock-v1" },
-        .{ "unstable/xdg-output/xdg-output-unstable-v1.xml", "xdg-output-unstable-v1" },
-        .{ "stable/viewporter/viewporter.xml", "viewporter" },
-        .{ "staging/fractional-scale/fractional-scale-v1.xml", "fractional-scale-v1" },
-        .{ "staging/cursor-shape/cursor-shape-v1.xml", "cursor-shape-v1" },
-        // cursor-shape's glue code refers to the tablet tool interface.
-        .{ "stable/tablet/tablet-v2.xml", "tablet-v2" },
-    };
-    var glue: [protocols.len]std.Build.LazyPath = undefined;
-    for (protocols, 0..) |p, i| {
-        const xml: std.Build.LazyPath = .{ .cwd_relative = b.pathJoin(&.{ wp, p[0] }) };
-        const header = b.addSystemCommand(&.{ "wayland-scanner", "client-header" });
-        header.addFileArg(xml);
-        const h = b.fmt("{s}-client-protocol.h", .{p[1]});
-        _ = proto_dir.addCopyFile(header.addOutputFileArg(h), h);
-        const code = b.addSystemCommand(&.{ "wayland-scanner", "private-code" });
-        code.addFileArg(xml);
-        glue[i] = code.addOutputFileArg(b.fmt("{s}-protocol.c", .{p[1]}));
-    }
-
     // One "c" module for waystep-lock and the toolkit, so both see the
     // same C types.
     const tc = b.addTranslateC(.{
@@ -58,8 +27,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    tc.addIncludePath(proto_dir.getDirectory());
-    tc.addIncludePath(wstk.path("src"));
+    wstk_build.addIncludes(wstk, tc);
     for (system_libs) |lib| tc.linkSystemLibrary(lib, .{});
     const c_mod = tc.createModule();
 
@@ -85,7 +53,6 @@ pub fn build(b: *std.Build) void {
         },
     });
     for (system_libs) |lib| mod.linkSystemLibrary(lib, .{});
-    for (glue) |g| mod.addCSourceFile(.{ .file = g });
     const exe = b.addExecutable(.{ .name = "waystep-lock", .root_module = mod });
     b.installArtifact(exe);
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/pam/waystep-lock"), .{ .custom = sysconfdir }, "pam.d/waystep-lock").step);
