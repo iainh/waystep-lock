@@ -9,11 +9,11 @@ const toolkit = @import("toolkit");
 const build_options = @import("build_options");
 const lock_mod = @import("lock.zig");
 const Lock = lock_mod.Lock;
-const Password = @import("password.zig").Password;
+const Password = toolkit.lock.password.Password;
 const Auth = @import("auth.zig").Auth;
 const Panel = @import("panel.zig").Panel;
 const Store = toolkit.store.Store;
-const background = @import("background.zig");
+const background = toolkit.lock.background;
 const Background = background.Background;
 
 const gpa = std.heap.c_allocator;
@@ -400,8 +400,6 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
 }
 
 test {
-    _ = @import("password.zig");
     _ = @import("auth.zig");
-    _ = @import("blur.zig");
     _ = @import("panel.zig");
 }

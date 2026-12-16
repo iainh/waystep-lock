@@ -8,8 +8,9 @@
 
 const std = @import("std");
 const c = @import("c");
-const Password = @import("password.zig").Password;
-const capacity = @import("password.zig").capacity;
+const password = @import("toolkit").lock.password;
+const Password = password.Password;
+const capacity = password.capacity;
 
 const log = std.log.scoped(.auth);
 

@@ -9,7 +9,7 @@
 const std = @import("std");
 const toolkit = @import("toolkit");
 const ui = toolkit.ui;
-const Password = @import("password.zig").Password;
+const Password = toolkit.lock.password.Password;
 
 const gpa = std.heap.c_allocator;
 const Rect = ui.Rect;

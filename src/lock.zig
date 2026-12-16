@@ -13,7 +13,7 @@
 const std = @import("std");
 const c = @import("c");
 const toolkit = @import("toolkit");
-const Blurred = @import("blur.zig").Blurred;
+const Blurred = toolkit.raster.blur.Blurred;
 
 const gpa = std.heap.c_allocator;
 const log = std.log.scoped(.lock);
