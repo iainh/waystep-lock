@@ -362,6 +362,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
         .hide_fd = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_CLOEXEC | c.TFD_NONBLOCK),
         .signal_fd = c.signalfd(-1, &mask, c.SFD_CLOEXEC | c.SFD_NONBLOCK),
     };
+    app.panel.ui.theme.palette = .withAccent(toolkit.ui.readAccent(gpa, init.io, init.environ_map));
     app.back.init(&store, app.wake_fd);
     defer app.pw.deinit();
 

@@ -151,5 +151,8 @@ test "what is typed before the panel first shows is all drawn" {
         p.sync(&pw);
     }
     var buf: [256]u8 = undefined;
-    try std.testing.expectEqualStrings("***", p.field.shown(p.field.view_position, p.field.text.items.len, &buf));
+    // One mask for each character, whichever mask the font has.
+    const shown = p.field.shown(p.field.view_position, p.field.text.items.len, &buf);
+    try std.testing.expectEqual(@as(usize, 3), try std.unicode.utf8CountCodepoints(shown));
+    try std.testing.expect(std.mem.indexOfAny(u8, shown, "abc") == null);
 }
