@@ -29,6 +29,10 @@ pub const Panel = struct {
     /// The last check said no.
     wrong: bool = false,
     failed: u32 = 0,
+    /// What PAM said during the last check, such as pam_faillock's
+    /// "The account is locked…": shown instead of "Wrong password.".
+    said_buf: [255]u8 = undefined,
+    said_len: usize = 0,
     /// Something is wrong with checking passwords at all.
     trouble: ?[]const u8 = null,
     caps_lock: bool = false,
@@ -89,6 +93,20 @@ pub const Panel = struct {
         p.field.select(cur, cur);
     }
 
+    /// Adds what PAM said to the current check's, after a space: some
+    /// modules say one thing in several messages.
+    pub fn addSaid(p: *Panel, text: []const u8) void {
+        var rest: []u8 = p.said_buf[p.said_len..];
+        if (p.said_len > 0 and rest.len > 0) {
+            rest[0] = ' ';
+            p.said_len += 1;
+            rest = rest[1..];
+        }
+        const n = @min(text.len, rest.len);
+        @memcpy(rest[0..n], text[0..n]);
+        p.said_len += n;
+    }
+
     /// Shows what the fingerprint reader says. A hint ("Place your
     /// finger…") does not replace a complaint ("Failed to match
     /// fingerprint", a lockout), which pam_fprintd follows with the next
@@ -106,6 +124,7 @@ pub const Panel = struct {
     fn status(p: *const Panel, buf: []u8) []const u8 {
         if (p.checking) return "Checking\u{2026}";
         if (p.trouble) |t| return t;
+        if (p.wrong and p.said_len > 0) return p.said_buf[0..p.said_len];
         if (p.wrong) {
             // Caps Lock is the likeliest reason, so it shows too.
             const caps = if (p.caps_lock) " Caps Lock is on." else "";
@@ -177,6 +196,10 @@ test "a fingerprint complaint stays until the reader says something else is wron
     p.wrong = true;
     p.failed = 1;
     try std.testing.expectEqualStrings("Wrong password.", p.status(&buf));
+    // Unless PAM said why: pam_faillock's lockout, in two messages.
+    p.addSaid("The account is locked due to 3 failed logins.");
+    p.addSaid("(9 minutes left to unlock)");
+    try std.testing.expectEqualStrings("The account is locked due to 3 failed logins. (9 minutes left to unlock)", p.status(&buf));
 }
 
 test "what is typed before the panel first shows is all drawn" {

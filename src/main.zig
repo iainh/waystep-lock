@@ -56,6 +56,7 @@ const App = struct {
     fn submit(app: *App) void {
         if (!app.canSubmit()) return;
         app.panel.wrong = false;
+        app.panel.said_len = 0;
         if (app.auth.request(&app.pw)) {
             app.panel.checking = true;
         } else app.authGone();
@@ -215,7 +216,12 @@ const App = struct {
 
     fn onReply(ctx: *anyopaque) void {
         const app: *App = @ptrCast(@alignCast(ctx));
-        const ok = app.auth.reply() orelse return app.authGone();
+        var buf: [255]u8 = undefined;
+        const ok = switch (app.auth.reply(&buf) orelse return app.authGone()) {
+            // Kept for the status line once the answer comes.
+            .message => |m| return app.panel.addSaid(m),
+            .answer => |ok| ok,
+        };
         app.panel.checking = false;
         if (ok) return app.lock.stop();
         app.panel.wrong = true;

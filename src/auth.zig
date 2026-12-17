@@ -1,10 +1,12 @@
 //! Checking the password with PAM, as swaylock does: a child process,
 //! forked before anything else starts, runs the PAM conversation, so a
 //! slow PAM module never stops the screen from drawing. The lock sends it
-//! each password through one pipe, the length first, and reads one byte
-//! back through another: 1 for the right password, 0 for a wrong one.
-//! The child ends after the first success, or when the lock closes its
-//! end of the pipe.
+//! each password through one pipe, the length first, and reads replies
+//! back through another, each a kind byte and a length byte, then the
+//! text: what PAM says during a check (such as pam_faillock's "The account
+//! is locked"), then the answer, 1 for the right password and 0 for a
+//! wrong one. The child ends after the first success, or when the lock
+//! closes its end of the pipe.
 
 const std = @import("std");
 const c = @import("c");
@@ -50,14 +52,42 @@ pub const Auth = struct {
         return writeRequest(a.request_fd, pw.withZero());
     }
 
-    /// The answer to a request, once `reply_fd` is readable: null when
-    /// the child has gone.
-    pub fn reply(a: *const Auth) ?bool {
-        var b: [1]u8 = undefined;
-        if (!readFull(a.reply_fd, &b)) return null;
-        return b[0] == 1;
+    /// The next reply, once `reply_fd` is readable, its text in `buf`:
+    /// null when the child has gone.
+    pub fn reply(a: *const Auth, buf: *[255]u8) ?Reply {
+        return readReply(a.reply_fd, buf);
     }
 };
+
+/// What the child says: something PAM said, or the answer.
+pub const Reply = union(enum) { message: []const u8, answer: bool };
+
+const kind_no = 0;
+const kind_yes = 1;
+const kind_message = 2;
+
+/// One reply in one write, short enough to be atomic on a pipe.
+fn writeReply(fd: c_int, kind: u8, text: []const u8) bool {
+    var b: [257]u8 = undefined;
+    const n: usize = @min(text.len, 255);
+    b[0] = kind;
+    b[1] = @intCast(n);
+    @memcpy(b[2..][0..n], text[0..n]);
+    return writeFull(fd, b[0 .. n + 2]);
+}
+
+fn readReply(fd: c_int, buf: *[255]u8) ?Reply {
+    var head: [2]u8 = undefined;
+    if (!readFull(fd, &head)) return null;
+    const text = buf[0..head[1]];
+    if (!readFull(fd, text)) return null;
+    return switch (head[0]) {
+        kind_no => .{ .answer = false },
+        kind_yes => .{ .answer = true },
+        kind_message => .{ .message = text },
+        else => null,
+    };
+}
 
 fn writeRequest(fd: c_int, data: []const u8) bool {
     const size: usize = data.len;
@@ -99,8 +129,9 @@ fn writeFull(fd: c_int, buf: []const u8) bool {
 }
 
 /// What the conversation answers PAM's password prompt with: the
-/// password once, then nothing.
+/// password once, then nothing. What PAM says goes to the lock.
 const Conversation = struct {
+    reply_fd: c_int,
     password: ?[*:0]const u8 = null,
 
     fn converse(num_msg: c_int, msg: [*c][*c]const c.struct_pam_message, resp: [*c][*c]c.struct_pam_response, data: ?*anyopaque) callconv(.c) c_int {
@@ -118,6 +149,7 @@ const Conversation = struct {
                 replies[i].resp = c.strdup(pw) orelse return c.PAM_BUF_ERR;
                 conv.password = null;
             },
+            c.PAM_ERROR_MSG, c.PAM_TEXT_INFO => _ = writeReply(conv.reply_fd, kind_message, std.mem.span(msg[i].*.msg)),
             else => {},
         };
         return c.PAM_SUCCESS;
@@ -131,7 +163,7 @@ fn child(request_fd: c_int, reply_fd: c_int) u8 {
         log.err("cannot find the user's name", .{});
         return 1;
     };
-    var conv: Conversation = .{};
+    var conv: Conversation = .{ .reply_fd = reply_fd };
     const pam_conv: c.struct_pam_conv = .{ .conv = Conversation.converse, .appdata_ptr = &conv };
     var handle: ?*c.pam_handle_t = null;
     if (c.pam_start(service, pwd.*.pw_name, &pam_conv, &handle) != c.PAM_SUCCESS) {
@@ -148,7 +180,7 @@ fn child(request_fd: c_int, reply_fd: c_int) u8 {
         pw.clear();
         const ok = status == c.PAM_SUCCESS;
         if (!ok) log.err("pam_authenticate failed: {s}", .{std.mem.span(c.pam_strerror(handle, status))});
-        if (!writeFull(reply_fd, &.{@intFromBool(ok)})) break;
+        if (!writeReply(reply_fd, if (ok) kind_yes else kind_no, "")) break;
         // Requests queued after a success are not checked.
         if (ok) break;
     }
@@ -175,4 +207,22 @@ test "a request carries the password and its zero, and nothing longer is read" {
     try std.testing.expect(readRequest(fds[0], &got));
     try std.testing.expectEqualStrings("pässword", got.bytes());
     try std.testing.expect(!readRequest(fds[0], &got));
+}
+
+test "PAM's messages arrive whole and in order before the answer" {
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), c.pipe(&fds));
+    defer _ = c.close(fds[0]);
+    try std.testing.expect(writeReply(fds[1], kind_message, "The account is locked due to 3 failed logins."));
+    // Longer than a reply holds: cut to 255 bytes, not run into the next.
+    const long: [300]u8 = @splat('x');
+    try std.testing.expect(writeReply(fds[1], kind_message, &long));
+    try std.testing.expect(writeReply(fds[1], kind_no, ""));
+    _ = c.close(fds[1]);
+
+    var buf: [255]u8 = undefined;
+    try std.testing.expectEqualStrings("The account is locked due to 3 failed logins.", readReply(fds[0], &buf).?.message);
+    try std.testing.expectEqual(@as(usize, 255), readReply(fds[0], &buf).?.message.len);
+    try std.testing.expectEqual(Reply{ .answer = false }, readReply(fds[0], &buf).?);
+    try std.testing.expect(readReply(fds[0], &buf) == null);
 }
