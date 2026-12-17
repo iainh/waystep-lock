@@ -37,6 +37,13 @@ typing. The status line says when a check is running, when the password
 was wrong, when Caps Lock is on, and which keyboard layout is in use when
 there is more than one. SIGUSR1 unlocks without a password, for scripts.
 
+With fprintd and an enrolled finger, touching the reader (Touch ID on a
+Mac) also unlocks, while the password field keeps working. The status
+line shows what the reader says: where to put your finger, a finger that
+did not match, and when it wants your password first, after too many
+failed attempts or the first unlock since boot. Without fprintd, only the
+password unlocks.
+
 If waystep-lock crashes, WayStep keeps the screen locked and black. Start
 it again from another console (`WAYLAND_DISPLAY=wayland-0 waystep-lock`)
 to unlock.
@@ -59,10 +66,12 @@ The install puts it in `PREFIX/etc/pam.d/waystep-lock`, but PAM only reads
 `/etc/pam.d`, so with a prefix other than `/usr` copy it there:
 
 ```sh
-install -m 644 data/pam/waystep-lock /etc/pam.d/waystep-lock
+install -m 644 data/pam/waystep-lock data/pam/waystep-lock-fingerprint /etc/pam.d/
 ```
 
 It checks the password as a console login does (`auth include login`).
+`waystep-lock-fingerprint` runs `pam_fprintd` on its own, in a second
+child, so waiting for a finger never holds up the password.
 
 Like WayStep's other programs, it finds WayStep's data and global
 defaults where it was built to look, else in `$XDG_DATA_DIRS/waystep`;
@@ -83,8 +92,9 @@ right password can only be checked by hand.
 The password is kept in one page of memory locked against swapping and
 left out of core dumps, edited in place, and wiped after each check, after
 10 seconds without typing and on exit. The field on screen holds only the
-asterisks it draws. PAM runs in a child process forked before anything
+asterisks it draws. PAM runs in child processes forked before anything
 else starts, as in swaylock, so the screens keep drawing while it checks.
+The fingerprint child never sees the password.
 waystep-lock refuses to run setuid.
 
 Licence: GPL-2.0-or-later, like WayStep. See `COPYING`.

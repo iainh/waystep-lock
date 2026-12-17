@@ -11,6 +11,7 @@ const lock_mod = toolkit.lock.display;
 const Lock = lock_mod.Display;
 const Password = toolkit.lock.password.Password;
 const Auth = @import("auth.zig").Auth;
+const Fingerprint = @import("fingerprint.zig").Fingerprint;
 const Panel = @import("panel.zig").Panel;
 const Store = toolkit.store.Store;
 const background = toolkit.lock.background;
@@ -29,6 +30,7 @@ const App = struct {
     panel: Panel,
     pw: Password,
     auth: Auth,
+    finger: Fingerprint,
     back: Background,
     /// Background renders may start: not before daemonizing, since a fork
     /// keeps only the thread that forks.
@@ -221,6 +223,22 @@ const App = struct {
         app.lock.redraw();
     }
 
+    /// The fingerprint child: a match unlocks; a complaint shows the
+    /// panel, a hint only changes its status line.
+    fn onFinger(ctx: *anyopaque) void {
+        const app: *App = @ptrCast(@alignCast(ctx));
+        var buf: [256]u8 = undefined;
+        const m = app.finger.read(&buf) orelse return;
+        switch (m.kind) {
+            .match => app.lock.stop(),
+            .info, .err => {
+                if (!app.panel.setFinger(m.text, m.kind == .err)) return;
+                if (m.kind == .err) app.wake();
+                app.lock.redraw();
+            },
+        }
+    }
+
     fn onClear(ctx: *anyopaque) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         var n: u64 = 0;
@@ -337,8 +355,13 @@ pub fn main(init: std.process.Init) u8 {
 }
 
 fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
-    // The PAM child first, before anything else is set up.
+    // The PAM children first, before anything else is set up. Without
+    // the fingerprint one, the password still unlocks.
     const auth = try Auth.spawn();
+    const finger = Fingerprint.spawn(&.{ auth.request_fd, auth.reply_fd }) catch |e| blk: {
+        log.err("cannot start the fingerprint check: {t}", .{e});
+        break :blk Fingerprint{};
+    };
 
     // SIGUSR1 arrives through a file descriptor. Blocked before any
     // thread starts, so every thread has it blocked.
@@ -357,6 +380,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
         .panel = try Panel.init(lib, fontConfig(&store), userName()),
         .pw = try Password.init(),
         .auth = auth,
+        .finger = finger,
         .back = undefined,
         .wake_fd = c.eventfd(0, c.EFD_CLOEXEC | c.EFD_NONBLOCK),
         .clear_fd = c.timerfd_create(c.CLOCK_MONOTONIC, c.TFD_CLOEXEC | c.TFD_NONBLOCK),
@@ -366,6 +390,8 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
     app.panel.ui.theme.palette = .withAccent(toolkit.ui.readAccent(gpa, init.io, init.environ_map));
     app.back.init(&store, app.wake_fd);
     defer app.pw.deinit();
+    // Lets go of the reader as soon as the lock ends, however it ends.
+    defer app.finger.end();
 
     app.lock = try Lock.connect(.{ .ctx = app, .size = App.size, .paint = App.paint, .input = App.input, .outputs = App.outputs });
     app.lock.colour = app.back.colour;
@@ -385,6 +411,7 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
     const watches = [_]Lock.Watch{
         .{ .fd = &app.wake_fd, .ready = App.onWake },
         .{ .fd = &app.auth.reply_fd, .ready = App.onReply },
+        .{ .fd = &app.finger.fd, .ready = App.onFinger },
         .{ .fd = &app.clear_fd, .ready = App.onClear },
         .{ .fd = &app.hide_fd, .ready = App.onHide },
         .{ .fd = &app.signal_fd, .ready = App.onSignal },
@@ -404,5 +431,6 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
 
 test {
     _ = @import("auth.zig");
+    _ = @import("fingerprint.zig");
     _ = @import("panel.zig");
 }

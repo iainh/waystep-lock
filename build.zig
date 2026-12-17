@@ -55,7 +55,9 @@ pub fn build(b: *std.Build) void {
     for (system_libs) |lib| mod.linkSystemLibrary(lib, .{});
     const exe = b.addExecutable(.{ .name = "waystep-lock", .root_module = mod });
     b.installArtifact(exe);
-    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/pam/waystep-lock"), .{ .custom = sysconfdir }, "pam.d/waystep-lock").step);
+    for ([_][]const u8{ "waystep-lock", "waystep-lock-fingerprint" }) |pam| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(b.fmt("data/pam/{s}", .{pam})), .{ .custom = sysconfdir }, b.fmt("pam.d/{s}", .{pam})).step);
+    }
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.addPassthruArgs();

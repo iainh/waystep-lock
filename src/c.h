@@ -7,5 +7,6 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/eventfd.h>
+#include <sys/wait.h>
 #include <pthread.h>
 #include <security/pam_appl.h>

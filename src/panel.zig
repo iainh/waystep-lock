@@ -33,6 +33,10 @@ pub const Panel = struct {
     trouble: ?[]const u8 = null,
     caps_lock: bool = false,
     layout: ?[]const u8 = null,
+    /// What the fingerprint reader last said, and whether it complained.
+    finger_buf: [255]u8 = undefined,
+    finger_len: usize = 0,
+    finger_error: bool = false,
 
     pub fn init(lib: *toolkit.font.Library, config: ui.FontConfig, name: []const u8) !Panel {
         const u = try ui.Context.init(gpa, lib, config);
@@ -85,6 +89,20 @@ pub const Panel = struct {
         p.field.select(cur, cur);
     }
 
+    /// Shows what the fingerprint reader says. A hint ("Place your
+    /// finger…") does not replace a complaint ("Failed to match
+    /// fingerprint", a lockout), which pam_fprintd follows with the next
+    /// hint at once. Returns whether the status line changed.
+    pub fn setFinger(p: *Panel, text: []const u8, is_error: bool) bool {
+        if (!is_error and p.finger_error) return false;
+        const n = @min(text.len, p.finger_buf.len);
+        if (is_error == p.finger_error and std.mem.eql(u8, p.finger_buf[0..p.finger_len], text[0..n])) return false;
+        @memcpy(p.finger_buf[0..n], text[0..n]);
+        p.finger_len = n;
+        p.finger_error = is_error;
+        return true;
+    }
+
     fn status(p: *const Panel, buf: []u8) []const u8 {
         if (p.checking) return "Checking\u{2026}";
         if (p.trouble) |t| return t;
@@ -94,6 +112,7 @@ pub const Panel = struct {
             if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.{s}", .{ p.failed, caps }) catch "Wrong password.";
             return std.fmt.bufPrint(buf, "Wrong password.{s}", .{caps}) catch "Wrong password.";
         }
+        if (p.finger_error or (p.finger_len > 0 and !p.caps_lock)) return p.finger_buf[0..p.finger_len];
         if (p.caps_lock) return "Caps Lock is on.";
         if (p.layout) |l| return std.fmt.bufPrint(buf, "Keyboard layout: {s}", .{l}) catch "";
         return "";
@@ -132,11 +151,33 @@ pub const Panel = struct {
         if (u.button(button_id, at.button, "Unlock", .{ .enabled = can_submit })) action = .submit;
 
         var buf: [128]u8 = undefined;
-        const col: ui.Color = if (p.wrong or p.trouble != null) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
+        const red = p.wrong or p.trouble != null or (p.finger_error and !p.checking);
+        const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
         u.text(t.fonts.normal, pad, at.status_y, col, p.status(&buf));
         return action;
     }
 };
+
+test "a fingerprint complaint stays until the reader says something else is wrong" {
+    var lib = try toolkit.font.Library.init(gpa, .{});
+    defer lib.deinit();
+    var p = try Panel.init(&lib, .{}, "Someone");
+    defer p.ui.deinit();
+    defer p.field.deinit(gpa);
+    var buf: [128]u8 = undefined;
+    try std.testing.expect(p.setFinger("Place your finger", false));
+    try std.testing.expectEqualStrings("Place your finger", p.status(&buf));
+    try std.testing.expect(p.setFinger("Failed to match fingerprint", true));
+    // pam_fprintd asks for the finger again straight after a miss.
+    try std.testing.expect(!p.setFinger("Place your finger", false));
+    try std.testing.expectEqualStrings("Failed to match fingerprint", p.status(&buf));
+    try std.testing.expect(p.setFinger("Too many failed fingerprint attempts. Use your password.", true));
+    try std.testing.expectEqualStrings("Too many failed fingerprint attempts. Use your password.", p.status(&buf));
+    // A wrong password says so first.
+    p.wrong = true;
+    p.failed = 1;
+    try std.testing.expectEqualStrings("Wrong password.", p.status(&buf));
+}
 
 test "what is typed before the panel first shows is all drawn" {
     var lib = try toolkit.font.Library.init(gpa, .{});

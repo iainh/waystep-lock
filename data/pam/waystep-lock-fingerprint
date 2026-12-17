@@ -1,0 +1,7 @@
+#
+# PAM configuration for waystep-lock's fingerprint unlock, which runs
+# beside the password check while the screen is locked. Without
+# pam_fprintd (fprintd), the lock takes only the password.
+#
+
+-auth required pam_fprintd.so
