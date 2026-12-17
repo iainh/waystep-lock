@@ -1,7 +1,12 @@
 #!/bin/sh
 # Locks a headless WayStep with two outputs (the second at scale 2),
 # types a wrong password, then unlocks with SIGUSR1, checking that the
-# screen stays locked until then.
+# screen stays locked until then, and with the right password.
+#
+# PAM reads the test's own services (scripts/pam-redirect.c, preloaded),
+# where the password is "right-password": nothing is checked against
+# your account, so its pam_faillock count is left alone, and the
+# fingerprint reader is never used.
 #
 # Usage: scripts/lock-test.sh
 #
@@ -25,6 +30,15 @@ if [ "${1:-}" != --inner ]; then
 	TMP=$(mktemp -d "$ROOT/.amp/in/lock-test.XXXXXX")
 	trap 'rm -rf "${TMP:?}"' EXIT
 	mkdir "$TMP/home"
+	# PAM from the test's own services, never /etc/pam.d: one password
+	# opens it, and the fingerprint service always refuses.
+	cc -shared -fPIC -o "$TMP/pam-redirect.so" "$ROOT/scripts/pam-redirect.c" -lpam
+	mkdir "$TMP/pam.d"
+	printf '#!/bin/sh\n[ "$(tr -d "\\000")" = right-password ]\n' >"$TMP/check-password"
+	chmod +x "$TMP/check-password"
+	echo "auth required pam_exec.so quiet expose_authtok $TMP/check-password" >"$TMP/pam.d/waystep-lock"
+	echo "auth required pam_deny.so" >"$TMP/pam.d/waystep-lock-fingerprint"
+	echo "auth required pam_deny.so" >"$TMP/pam.d/other"
 	# Only HOME is written: no XDG directories from the caller.
 	unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME
 	export XDG_CONFIG_DIRS=/nonexistent
@@ -48,6 +62,7 @@ fi
 # ---- inside waystep ----
 TMP=${LT_TMP:?}
 OUT=$TMP/out
+export LD_PRELOAD="$TMP/pam-redirect.so" WAYSTEP_LOCK_TEST_PAMDIR="$TMP/pam.d"
 : >"$OUT"
 trap '"$CTL" quit >/dev/null 2>&1 || true; mv "$OUT" "$TMP/result"' EXIT
 
@@ -85,8 +100,7 @@ sleep 0.3
 ctl capture "$ART/lock-typed.png"
 check "typing shows the panel" shown "$(panel "$ART/lock-typed.png")"
 ctl key Return
-# PAM waits about two seconds after a wrong password.
-sleep 4
+sleep 2
 ctl capture "$ART/lock-wrong.png"
 check "a wrong password leaves it locked" yes "$(running $PID)"
 
@@ -96,7 +110,7 @@ check "a wrong password leaves it locked" yes "$(running $PID)"
 for k in x y z; do ctl key "$k"; done
 ctl motion 650 400
 ctl button 1 click
-sleep 4
+sleep 2
 ctl capture "$ART/lock-wrong2.png"
 check "clicking Unlock checks the password" 2 "$(grep -c 'pam_authenticate failed' "$TMP/lock.log")"
 check "still locked after two wrong passwords" yes "$(running $PID)"
@@ -115,6 +129,19 @@ kill -USR1 $PID
 STATUS=0
 wait $PID || STATUS=$?
 check "SIGUSR1 unlocks and exits 0" 0 "$STATUS"
+
+# The right password unlocks.
+"$LOCK" >/dev/null 2>&1 &
+PID=$!
+sleep 1
+for k in r i g h t minus p a s s w o r d Return; do ctl key "$k"; done
+sleep 2
+RUNNING=$(running $PID)
+[ "$RUNNING" = yes ] && kill -9 $PID
+STATUS=0
+wait $PID || STATUS=$?
+# Exits 0, so it was not a crash.
+check "the right password unlocks" "no 0" "$RUNNING $STATUS"
 sleep 0.5
 ctl capture "$ART/lock-after.png"
 cp "$TMP/lock.log" "$ART/lock-test.log"

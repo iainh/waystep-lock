@@ -82,10 +82,13 @@ defaults where it was built to look, else in `$XDG_DATA_DIRS/waystep`;
 `zig build test` runs the unit tests. `scripts/lock-test.sh` locks a
 headless WayStep with two screens, one at scale 2, checks that the panel
 shows and hides with input, types wrong passwords with the keyboard and
-the Unlock button, unlocks with SIGUSR1, and checks that a gradient
-background covers both screens. It needs WayStep built in
-`../waystep/zig-out`, and Python 3 to read pixels of the captures. The
-right password can only be checked by hand.
+the Unlock button, unlocks with SIGUSR1 and with the right password, and
+checks that a gradient background covers both screens. It checks
+passwords against PAM services of its own, through a preloaded shim
+(`scripts/pam-redirect.c`), so it never uses your account's password,
+where `pam_faillock` would count its wrong ones, or the fingerprint
+reader. It needs WayStep built in `../waystep/zig-out`, a C compiler,
+Linux-PAM 1.4 or newer, and Python 3 to read pixels of the captures.
 
 ## How it keeps the password
 
