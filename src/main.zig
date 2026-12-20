@@ -122,7 +122,6 @@ const App = struct {
         _ = app.panel.pass(app.canSubmit());
         u.end();
         u.changed = false;
-        pt.flush(null);
     }
 
     fn input(ctx: *anyopaque, ev: lock_mod.Input) void {
