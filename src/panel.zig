@@ -25,6 +25,9 @@ const Rect = ui.Rect;
 const pad = 20;
 const gap = 8;
 const heading = "This computer is locked.";
+/// Text that matters less than the rest: darker than the palette's
+/// dimmed text, which is hard to read on the panel's grey.
+const quiet: ui.Color = .gray(0x58);
 const field_id = ui.Id.of("password", 0);
 const button_id = ui.Id.of("unlock", 0);
 const switch_id = ui.Id.of("use-password", 0);
@@ -259,7 +262,7 @@ pub const Panel = struct {
             u.image(img, .{ .x = at.art.x + @divTrunc(at.art.w - iw, 2), .y = at.art.y, .w = iw, .h = at.art.h });
         }
         u.label(at.heading, heading, .{ .font = t.fonts.bold, .alignment = .center, .wrap = true });
-        u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = pal.dark_gray });
+        u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = quiet });
         u.label(at.hint, p.hint(), .{ .alignment = .center, .wrap = true });
 
         const shows_field = p.showsField();
@@ -282,7 +285,7 @@ pub const Panel = struct {
             // keyboard, so the panel draws this one.
             if (p.field.text.items.len == 0) {
                 const o = p.field.offsetWidth();
-                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.disabled, "Password");
+                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.dark_gray, "Password");
             }
         }
 
