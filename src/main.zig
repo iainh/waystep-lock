@@ -64,6 +64,7 @@ const App = struct {
         app.pw.clear();
         app.panel.sync(&app.pw);
         app.armClear(false);
+        app.lock.redraw();
     }
 
     /// The PAM child is gone: no password can be checked, but the screen
