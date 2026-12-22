@@ -249,10 +249,8 @@ pub const Panel = struct {
         const all: Rect = .{ .w = w, .h = h };
         u.fill(all, pal.gray);
         if (u.painting()) {
-            const cv = u.canvas();
-            cv.outline(all, pal.outline);
-            cv.fill(.{ .x = 1, .y = 1, .w = w - 2, .h = 1 }, pal.white);
-            cv.fill(.{ .x = 1, .y = 1, .w = 1, .h = h - 2 }, pal.white);
+            u.relief(.{ .x = 1, .y = 1, .w = w - 2, .h = h - 2 }, .raised);
+            u.canvas().outline(all, pal.black);
         }
 
         const at = p.places();
