@@ -83,6 +83,7 @@ const App = struct {
         if (app.auth.reply_fd >= 0) _ = c.close(app.auth.reply_fd);
         app.auth.request_fd = -1;
         app.auth.reply_fd = -1;
+        app.lock.redraw();
     }
 
     fn armClear(app: *App, on: bool) void {

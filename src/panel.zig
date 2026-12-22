@@ -127,6 +127,13 @@ pub const Panel = struct {
         const status_y = if (p.showsField()) field.y + field.h + gap else field.y;
         const status_at = p.textRect(status_y, inner, null, p.status(&buf));
         const button: Rect = .{ .x = pad, .y = status_at.y + status_at.h + 12, .w = inner, .h = p.scaled(32) };
+        if (p.trouble != null) {
+            // Nothing to type or press: the notice, under what the reader
+            // wants if it still waits, ends the panel.
+            const y = if (p.touch) hint_at.y + hint_at.h + gap else hint_at.y;
+            const notice = p.textRect(y, inner, null, p.status(&buf));
+            return .{ .art = art, .heading = head, .name = name, .hint = hint_at, .field = field, .status = notice, .button = .{ .x = pad, .y = notice.y + notice.h, .w = inner, .h = 0 } };
+        }
         return .{ .art = art, .heading = head, .name = name, .hint = hint_at, .field = field, .status = status_at, .button = button };
     }
 
@@ -207,7 +214,7 @@ pub const Panel = struct {
 
     /// The field and Unlock show, rather than Use Password.
     pub fn showsField(p: *const Panel) bool {
-        return !p.touch or p.use_password;
+        return p.trouble == null and (!p.touch or p.use_password);
     }
 
     /// The line saying what to do.
@@ -292,9 +299,10 @@ pub const Panel = struct {
         const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
         u.label(at.status, p.status(&buf), .{ .alignment = .center, .wrap = true, .color = col });
 
+        if (p.trouble != null) return action;
         const id = if (shows_field) button_id else switch_id;
         const label = if (shows_field) "Unlock" else "Use Password\u{2026}";
-        const enabled = if (shows_field) can_submit else p.trouble == null;
+        const enabled = !shows_field or can_submit;
         if (u.button(id, at.button, label, .{ .enabled = enabled })) action = if (shows_field) .submit else .use_password;
         // Return presses it while it is enabled, so it then has the default
         // button's ring.
