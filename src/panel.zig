@@ -296,7 +296,9 @@ pub const Panel = struct {
 
         var buf: [128]u8 = undefined;
         const red = p.wrong or p.trouble != null or (p.complaint.len > 0 and !p.finger_gone and !p.checking);
-        const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
+        // The layout is only there to be looked up: the rest is news.
+        const news = p.checking or p.wrong or p.trouble != null or p.complaint.len > 0 or p.caps_lock;
+        const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else if (news) pal.black else .gray(0x58);
         u.label(at.status, p.status(&buf), .{ .alignment = .center, .wrap = true, .color = col });
 
         if (p.trouble != null) return action;
