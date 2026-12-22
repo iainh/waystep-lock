@@ -75,11 +75,11 @@ check() { # check NAME EXPECTED ACTUAL
 }
 ctl() { "$CTL" "$@" >/dev/null; }
 running() { if kill -0 "$1" 2>/dev/null; then echo yes; else echo no; fi; }
-# panel FILE: whether the capture shows the panel, by its grey just left
+# panel FILE: whether the capture shows the panel, by its grey well left
 # of the first output's centre (the capture is at scale 2), beside the
 # status line.
 panel() {
-	if [ "$(python3 -I "$ROOT/scripts/pixel.py" "$1" 724 888)" = d8d8d8 ]; then echo shown; else echo hidden; fi
+	if [ "$(python3 -I "$ROOT/scripts/pixel.py" "$1" 760 888)" = d8d8d8 ]; then echo shown; else echo hidden; fi
 }
 
 sleep 0.5

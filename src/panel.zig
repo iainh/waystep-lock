@@ -104,7 +104,7 @@ pub const Panel = struct {
     fn places(p: *const Panel) Places {
         const t = &p.ui.theme;
         const m = t.metrics;
-        const w = p.scaled(380);
+        const w = p.scaled(280);
         const inner = w - 2 * pad;
         const art_h = p.scaled(64);
         const art: Rect = .{ .x = @divTrunc(w - art_h, 2), .y = pad, .w = art_h, .h = art_h };
@@ -117,7 +117,7 @@ pub const Panel = struct {
         // panel is centred, so all of it would move with each message.
         // It grows only for one that wraps.
         const status_at = p.textRect(field.y + field.h + gap, inner, null, p.status(&buf));
-        const button: Rect = .{ .x = pad, .y = status_at.y + status_at.h + 12, .w = inner, .h = m.button_height };
+        const button: Rect = .{ .x = pad, .y = status_at.y + status_at.h + 12, .w = inner, .h = p.scaled(32) };
         return .{ .art = art, .heading = head, .name = name, .hint = hint_at, .field = field, .status = status_at, .button = button };
     }
 
