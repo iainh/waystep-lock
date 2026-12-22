@@ -231,9 +231,10 @@ pub const Panel = struct {
         if (p.wrong and p.said_len > 0) return p.said_buf[0..p.said_len];
         if (p.wrong) {
             // Caps Lock is the likeliest reason, so it shows too.
-            const caps = if (p.caps_lock) " Caps Lock is on." else "";
-            if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.{s}", .{ p.failed, caps }) catch "Wrong password.";
-            return std.fmt.bufPrint(buf, "Wrong password.{s}", .{caps}) catch "Wrong password.";
+            // Without the count, which would take a second line.
+            if (p.caps_lock) return "Wrong password. Caps Lock is on.";
+            if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.", .{p.failed}) catch "Wrong password.";
+            return "Wrong password.";
         }
         if (p.complaint.len > 0) return p.complaint.text();
         if (p.caps_lock) return "Caps Lock is on.";
