@@ -67,6 +67,13 @@ const App = struct {
         app.lock.redraw();
     }
 
+    /// Shows the password field in place of the fingerprint's prompt.
+    fn usePassword(app: *App) void {
+        if (app.panel.trouble != null) return;
+        app.panel.use_password = true;
+        app.lock.redraw();
+    }
+
     /// The PAM child is gone: no password can be checked, but the screen
     /// stays locked.
     fn authGone(app: *App) void {
@@ -87,7 +94,7 @@ const App = struct {
     fn key(app: *App, sym: u32, mods: lock_mod.Mods, utf8: []const u8) void {
         const pw = &app.pw;
         switch (sym) {
-            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => return app.submit(),
+            c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => return if (app.panel.showsField()) app.submit() else app.usePassword(),
             c.XKB_KEY_Escape => pw.clear(),
             c.XKB_KEY_BackSpace => if (mods.ctrl) pw.clear() else pw.backspace(),
             c.XKB_KEY_Delete, c.XKB_KEY_KP_Delete => pw.deleteForward(),
@@ -101,6 +108,7 @@ const App = struct {
                 } else {
                     if (utf8.len == 0 or utf8[0] < 0x20 or utf8[0] == 0x7f) return;
                     pw.insert(utf8);
+                    app.panel.use_password = true;
                     app.panel.wrong = false;
                 }
             },
@@ -150,7 +158,11 @@ const App = struct {
                 break :blk .motion;
             },
             .release => |b| .{ .release = b },
-            .key => |k| return app.key(k.sym, k.mods, k.utf8),
+            .key => |k| {
+                // Return on the hidden panel only shows it.
+                if (hidden and (k.sym == c.XKB_KEY_Return or k.sym == c.XKB_KEY_KP_Enter)) return;
+                return app.key(k.sym, k.mods, k.utf8);
+            },
             .modifiers => {
                 const caps = app.lock.capsLock();
                 const layout = app.lock.layoutName();
@@ -167,6 +179,7 @@ const App = struct {
         switch (app.panel.pass(app.canSubmit())) {
             .none => {},
             .submit => app.submit(),
+            .use_password => app.usePassword(),
             .place_cursor => |i| {
                 app.pw.setCursorChar(i);
                 app.panel.sync(&app.pw);
@@ -268,6 +281,7 @@ const App = struct {
         app.pw.clear();
         app.panel.sync(&app.pw);
         app.armClear(false);
+        app.panel.use_password = false;
         app.lock.setAlpha(.panel, 0);
     }
 

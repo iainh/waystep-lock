@@ -43,11 +43,12 @@ was wrong, when Caps Lock is on, and which keyboard layout is in use when
 there is more than one. SIGUSR1 unlocks without a password, for scripts.
 
 With fprintd and an enrolled finger, touching the reader (Touch ID on a
-Mac) also unlocks, while the password field keeps working. The line above
-the field says where to put your finger, and the status line below it
+Mac) also unlocks. While the reader waits, the panel shows Use Password in
+place of the password field. Start typing, or press Use Password or
+Return, and the field appears; a finger still unlocks. The status line
 says when a finger did not match. When the reader wants your password
 first, after too many failed attempts or for the first unlock since boot,
-the line above asks for the password and the status line says why.
+the field shows at once and the status line says why.
 Without fprintd, only the password unlocks.
 
 If waystep-lock crashes, WayStep keeps the screen locked and black. Start

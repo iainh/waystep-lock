@@ -5,8 +5,9 @@
 //! status line and the Unlock button. Drawn with WayStep's toolkit
 //! widgets in its Haiku-style look.
 //!
-//! The field always takes a password, also while the reader waits for a
-//! finger.
+//! While the reader waits for a finger, Use Password takes the field's and
+//! Unlock's place until the user types or presses it. A finger still
+//! unlocks after that.
 //!
 //! The field on screen is a secure `ui.TextField` that holds one
 //! placeholder byte per character of the password, never the password
@@ -26,6 +27,7 @@ const gap = 8;
 const heading = "This computer is locked.";
 const field_id = ui.Id.of("password", 0);
 const button_id = ui.Id.of("unlock", 0);
+const switch_id = ui.Id.of("use-password", 0);
 
 /// The pictures at the top of the panel.
 pub const Art = struct {
@@ -67,8 +69,11 @@ pub const Panel = struct {
     trouble: ?[]const u8 = null,
     caps_lock: bool = false,
     layout: ?[]const u8 = null,
-    /// The fingerprint reader's instruction, while it waits for a finger.
-    touch: Line = .{},
+    /// The fingerprint reader waits for a finger.
+    touch: bool = false,
+    /// The user has chosen the password over a finger, by typing or with
+    /// Use Password.
+    use_password: bool = false,
     /// What the reader last complained of.
     complaint: Line = .{},
     /// The reader has said something: the fingerprint shows, also when
@@ -116,7 +121,8 @@ pub const Panel = struct {
         // One line is kept for the status even when it is empty: the
         // panel is centred, so all of it would move with each message.
         // It grows only for one that wraps.
-        const status_at = p.textRect(field.y + field.h + gap, inner, null, p.status(&buf));
+        const status_y = if (p.showsField()) field.y + field.h + gap else field.y;
+        const status_at = p.textRect(status_y, inner, null, p.status(&buf));
         const button: Rect = .{ .x = pad, .y = status_at.y + status_at.h + 12, .w = inner, .h = p.scaled(32) };
         return .{ .art = art, .heading = head, .name = name, .hint = hint_at, .field = field, .status = status_at, .button = button };
     }
@@ -154,16 +160,21 @@ pub const Panel = struct {
         p.said_len += n;
     }
 
-    /// Shows what the fingerprint reader says: an instruction ("Place
-    /// your finger…") on the line saying what to do, a complaint
-    /// ("Failed to match fingerprint", a lockout) on the status line,
-    /// where it stays when pam_fprintd asks for the finger again at once.
-    /// Returns whether the panel changed.
+    /// Takes in what the fingerprint reader says. An instruction ("Place
+    /// your finger…") means it waits for a finger, which the panel says in
+    /// its own words, as the password works too. A complaint ("Failed to
+    /// match fingerprint", a lockout) goes on the status line, where it
+    /// stays when pam_fprintd asks for the finger again at once. Returns
+    /// whether the panel changed.
     pub fn setFinger(p: *Panel, text: []const u8, is_error: bool) bool {
-        const line = if (is_error) &p.complaint else &p.touch;
-        const said = std.mem.trim(u8, text, "\n ");
-        if (std.mem.eql(u8, line.text(), said)) return false;
-        line.set(said);
+        if (is_error) {
+            const said = std.mem.trim(u8, text, "\n ");
+            if (std.mem.eql(u8, p.complaint.text(), said)) return false;
+            p.complaint.set(said);
+        } else {
+            if (p.touch) return false;
+            p.touch = true;
+        }
         p.fingerprint = true;
         return true;
     }
@@ -172,15 +183,20 @@ pub const Panel = struct {
     /// unlocks now. Its last complaint, such as "Your password is required
     /// to enable Touch ID.", says why.
     pub fn fingerGone(p: *Panel) void {
-        p.touch.len = 0;
+        p.touch = false;
         p.finger_gone = true;
+    }
+
+    /// The field and Unlock show, rather than Use Password.
+    pub fn showsField(p: *const Panel) bool {
+        return !p.touch or p.use_password;
     }
 
     /// The line saying what to do.
     fn hint(p: *const Panel) []const u8 {
-        if (p.touch.len > 0) return p.touch.text();
         // `status` says that no password can be checked.
-        if (p.trouble != null) return "";
+        if (p.trouble != null) return if (p.touch) "Touch the fingerprint reader to unlock." else "";
+        if (p.touch) return "Touch the fingerprint reader or type your password.";
         return "Enter your password to unlock.";
     }
 
@@ -200,7 +216,7 @@ pub const Panel = struct {
         return "";
     }
 
-    pub const Action = union(enum) { none, submit, place_cursor: usize };
+    pub const Action = union(enum) { none, submit, use_password, place_cursor: usize };
 
     /// One pass of the immediate-mode widgets: handles the pass's pointer
     /// event (keys are handled by the caller) and paints when painting.
@@ -231,17 +247,20 @@ pub const Panel = struct {
         u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = pal.dark_gray });
         u.label(at.hint, p.hint(), .{ .alignment = .center, .wrap = true });
 
-        // The field always has the keyboard; the caller gives it the
-        // keys. A click in it moves the cursor.
-        u.focus = field_id;
-        const before = p.field.cursor;
-        _ = u.textField(field_id, &p.field, at.field, .{}) catch {};
-        if (p.field.cursor != before or p.field.anchor != p.field.cursor) action = .{ .place_cursor = p.field.cursor };
-        // The toolkit shows a placeholder only in a field without the
-        // keyboard, so the panel draws this one.
-        if (p.field.text.items.len == 0) {
-            const o = p.field.offsetWidth();
-            u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.disabled, "Password");
+        const shows_field = p.showsField();
+        u.focus = if (shows_field) field_id else null;
+        if (shows_field) {
+            // The field has the keyboard whenever it shows; the caller
+            // gives it the keys. A click in it moves the cursor.
+            const before = p.field.cursor;
+            _ = u.textField(field_id, &p.field, at.field, .{}) catch {};
+            if (p.field.cursor != before or p.field.anchor != p.field.cursor) action = .{ .place_cursor = p.field.cursor };
+            // The toolkit shows a placeholder only in a field without the
+            // keyboard, so the panel draws this one.
+            if (p.field.text.items.len == 0) {
+                const o = p.field.offsetWidth();
+                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.disabled, "Password");
+            }
         }
 
         var buf: [128]u8 = undefined;
@@ -249,14 +268,17 @@ pub const Panel = struct {
         const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
         u.label(at.status, p.status(&buf), .{ .alignment = .center, .wrap = true, .color = col });
 
-        if (u.button(button_id, at.button, "Unlock", .{ .enabled = can_submit })) action = .submit;
+        const id = if (shows_field) button_id else switch_id;
+        const label = if (shows_field) "Unlock" else "Use Password\u{2026}";
+        const enabled = if (shows_field) can_submit else p.trouble == null;
+        if (u.button(id, at.button, label, .{ .enabled = enabled })) action = if (shows_field) .submit else .use_password;
         // Return presses it, so it has the default button's ring.
-        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = can_submit, .pressed = u.pushed(button_id, at.button), .default = true }, "Unlock");
+        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = enabled, .pressed = u.pushed(id, at.button), .default = true }, label);
         return action;
     }
 };
 
-test "the panel shows the reader's instruction and its last complaint" {
+test "the field gives way to the reader until the password is wanted" {
     var lib = try toolkit.font.Library.init(gpa, .{});
     defer lib.deinit();
     var p = try Panel.init(&lib, .{}, "Someone");
@@ -264,17 +286,25 @@ test "the panel shows the reader's instruction and its last complaint" {
     defer p.field.deinit(gpa);
     var buf: [128]u8 = undefined;
     try std.testing.expectEqualStrings("Enter your password to unlock.", p.hint());
+    try std.testing.expect(p.showsField());
+    const with_field = p.size();
     try std.testing.expect(p.setFinger("Place your finger", false));
-    try std.testing.expectEqualStrings("Place your finger", p.hint());
+    try std.testing.expectEqualStrings("Touch the fingerprint reader or type your password.", p.hint());
+    try std.testing.expect(!p.showsField());
+    try std.testing.expect(p.size()[1] < with_field[1]);
+    p.use_password = true;
+    try std.testing.expect(p.showsField());
+    p.use_password = false;
     try std.testing.expectEqualStrings("", p.status(&buf));
     // pam_fprintd asks for the finger again straight after a miss.
     try std.testing.expect(p.setFinger("Failed to match fingerprint", true));
     try std.testing.expect(!p.setFinger("Place your finger", false));
-    try std.testing.expectEqualStrings("Place your finger", p.hint());
+    try std.testing.expect(!p.showsField());
     try std.testing.expectEqualStrings("Failed to match fingerprint", p.status(&buf));
     // A lockout ends the scan: the password is asked for, with the reason.
     try std.testing.expect(p.setFinger("Too many failed fingerprint attempts. Use your password.\n", true));
     p.fingerGone();
+    try std.testing.expect(p.showsField());
     try std.testing.expectEqualStrings("Enter your password to unlock.", p.hint());
     try std.testing.expectEqualStrings("Too many failed fingerprint attempts. Use your password.", p.status(&buf));
     // A wrong password says so first.
