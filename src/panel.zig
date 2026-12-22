@@ -264,7 +264,15 @@ pub const Panel = struct {
 
         const shows_field = p.showsField();
         u.focus = if (shows_field) field_id else null;
-        if (shows_field) {
+        if (shows_field and p.checking and p.field.text.items.len == 0) {
+            // Nothing to type until the answer comes: the field rests.
+            if (u.painting()) {
+                const cv = u.canvas();
+                const corners = ui.look.Corners.save(cv, at.field.x, at.field.y, at.field.w, at.field.h);
+                cv.outline(at.field, pal.shade);
+                corners.round(cv, pal.shade);
+            }
+        } else if (shows_field) {
             // The field has the keyboard whenever it shows; the caller
             // gives it the keys. A click in it moves the cursor.
             const before = p.field.cursor;
@@ -287,8 +295,9 @@ pub const Panel = struct {
         const label = if (shows_field) "Unlock" else "Use Password\u{2026}";
         const enabled = if (shows_field) can_submit else p.trouble == null;
         if (u.button(id, at.button, label, .{ .enabled = enabled })) action = if (shows_field) .submit else .use_password;
-        // Return presses it, so it has the default button's ring.
-        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = enabled, .pressed = u.pushed(id, at.button), .default = true }, label);
+        // Return presses it while it is enabled, so it then has the default
+        // button's ring.
+        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = enabled, .pressed = u.pushed(id, at.button), .default = enabled }, label);
         return action;
     }
 };
