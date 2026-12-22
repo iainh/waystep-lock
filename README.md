@@ -5,6 +5,11 @@ blurred copy of the current workspace background and shows a panel with
 your name, a password field and an Unlock button, drawn with WayStep's
 toolkit in the same look as its panels and the control centre.
 
+The panel is laid out as `waystep-polkit-agent`'s window: a picture at the
+top, a fingerprint when the reader wants a finger and a padlock when only
+the password unlocks, then your name, one line saying what to do, the
+password field, a status line and the Unlock button.
+
 It locks with the `ext-session-lock-v1` protocol, as swaylock does, so it
 works with any compositor that supports it. The background comes from
 WayStep's `WorkspaceSpecificBack` for the current workspace, else
@@ -38,11 +43,12 @@ was wrong, when Caps Lock is on, and which keyboard layout is in use when
 there is more than one. SIGUSR1 unlocks without a password, for scripts.
 
 With fprintd and an enrolled finger, touching the reader (Touch ID on a
-Mac) also unlocks, while the password field keeps working. The status
-line shows what the reader says: where to put your finger, a finger that
-did not match, and when it wants your password first, after too many
-failed attempts or the first unlock since boot. Without fprintd, only the
-password unlocks.
+Mac) also unlocks, while the password field keeps working. The line above
+the field says where to put your finger, and the status line below it
+says when a finger did not match. When the reader wants your password
+first, after too many failed attempts or for the first unlock since boot,
+the line above asks for the password and the status line says why.
+Without fprintd, only the password unlocks.
 
 If waystep-lock crashes, WayStep keeps the screen locked and black. Start
 it again from another console (`WAYLAND_DISPLAY=wayland-0 waystep-lock`)
@@ -68,6 +74,9 @@ The install puts it in `PREFIX/etc/pam.d/waystep-lock`, but PAM only reads
 ```sh
 install -m 644 data/pam/waystep-lock data/pam/waystep-lock-fingerprint /etc/pam.d/
 ```
+
+The panel's pictures go in `PREFIX/share/waystep-lock`; without them the
+panel leaves their place empty.
 
 It checks the password as a console login does (`auth include login`).
 `waystep-lock-fingerprint` runs `pam_fprintd` on its own, in a second

@@ -35,6 +35,7 @@ pub fn build(b: *std.Build) void {
         .{ "@version@", .{ .text = zon.version } },
         .{ "@pkgdatadir@", deployed(b, pkgdatadir) },
         .{ "@pkgconfdir@", deployed(b, pkgconfdir) },
+        .{ "@artdir@", deployed(b, b.pathJoin(&.{ datadir, "waystep-lock" })) },
     });
     const build_options_mod = b.createModule(.{ .root_source_file = build_options });
 
@@ -57,6 +58,11 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
     for ([_][]const u8{ "waystep-lock", "waystep-lock-fingerprint" }) |pam| {
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(b.fmt("data/pam/{s}", .{pam})), .{ .custom = sysconfdir }, b.fmt("pam.d/{s}", .{pam})).step);
+    }
+
+    // The panel's pictures: the fingerprint and the padlock.
+    for ([_][]const u8{ "fingerprint.svg", "padlock.svg" }) |name| {
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(b.fmt("data/{s}", .{name})), .{ .custom = datadir }, b.fmt("waystep-lock/{s}", .{name})).step);
     }
 
     const run_cmd = b.addRunArtifact(exe);

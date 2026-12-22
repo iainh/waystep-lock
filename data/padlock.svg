@@ -1,0 +1,6 @@
+<svg viewBox="156.32 20.32 975.36 1179.36" xmlns="http://www.w3.org/2000/svg" width="975.36" height="1179.36">
+  <g id="padlock" fill="#5B606B">
+    <path id="shackle" d="M376 535V386C376 238 496 118 644 118S912 238 912 386V535" fill="none" stroke="#5B606B" stroke-width="108" stroke-linecap="round" />
+    <path id="body" fill-rule="evenodd" d="M344 478H944C1023.5 478 1088 542.5 1088 622V1012C1088 1091.5 1023.5 1156 944 1156H344C264.5 1156 200 1091.5 200 1012V622C200 542.5 264.5 478 344 478ZM673 829A64 64 0 1 0 615 829L594 906Q589 928 611 928H677Q699 928 694 906Z" />
+  </g>
+</svg>

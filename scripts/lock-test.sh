@@ -76,8 +76,8 @@ check() { # check NAME EXPECTED ACTUAL
 ctl() { "$CTL" "$@" >/dev/null; }
 running() { if kill -0 "$1" 2>/dev/null; then echo yes; else echo no; fi; }
 # panel FILE: whether the capture shows the panel, by its grey just left
-# of the first output's centre (the capture is at scale 2), below the
-# password field.
+# of the first output's centre (the capture is at scale 2), beside the
+# status line.
 panel() {
 	if [ "$(python3 -I "$ROOT/scripts/pixel.py" "$1" 724 888)" = d8d8d8 ]; then echo shown; else echo hidden; fi
 }
@@ -104,11 +104,10 @@ sleep 2
 ctl capture "$ART/lock-wrong.png"
 check "a wrong password leaves it locked" yes "$(running $PID)"
 
-# Clicking Unlock submits too. The 380-pixel panel is centred on the
-# 1024x768 output; its button ends 20 pixels in from the right, about
-# 80 wide, below the name and a line of text.
+# Clicking Unlock submits too. The panel is centred on the 1024x768
+# output, with the button along its bottom.
 for k in x y z; do ctl key "$k"; done
-ctl motion 650 400
+ctl motion 512 487
 ctl button 1 click
 sleep 2
 ctl capture "$ART/lock-wrong2.png"

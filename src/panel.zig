@@ -1,6 +1,12 @@
-//! The panel every output shows: who is locked out, the password field,
-//! the Unlock button and one status line, drawn with WayStep's toolkit
+//! The panel every output shows, laid out as waystep-polkit-agent's
+//! window: a picture at the top (the fingerprint once the reader has
+//! asked for one, else a padlock), that the computer is locked, in bold,
+//! who is locked out, one line saying what to do, the password field, a
+//! status line and the Unlock button. Drawn with WayStep's toolkit
 //! widgets in its Haiku-style look.
+//!
+//! The field always takes a password, also while the reader waits for a
+//! finger.
 //!
 //! The field on screen is a secure `ui.TextField` that holds one
 //! placeholder byte per character of the password, never the password
@@ -9,19 +15,43 @@
 const std = @import("std");
 const toolkit = @import("toolkit");
 const ui = toolkit.ui;
+const raster = toolkit.raster;
 const Password = toolkit.lock.password.Password;
 
 const gpa = std.heap.c_allocator;
 const Rect = ui.Rect;
 
 const pad = 20;
-const min_width = 380;
+const gap = 8;
+const heading = "This computer is locked.";
 const field_id = ui.Id.of("password", 0);
 const button_id = ui.Id.of("unlock", 0);
+
+/// The pictures at the top of the panel.
+pub const Art = struct {
+    fingerprint: ?*raster.Image = null,
+    padlock: ?*raster.Image = null,
+};
+
+/// A line of text the panel keeps its own copy of.
+const Line = struct {
+    buf: [255]u8 = undefined,
+    len: usize = 0,
+
+    fn text(l: *const Line) []const u8 {
+        return l.buf[0..l.len];
+    }
+
+    fn set(l: *Line, s: []const u8) void {
+        l.len = @min(s.len, l.buf.len);
+        @memcpy(l.buf[0..l.len], s[0..l.len]);
+    }
+};
 
 pub const Panel = struct {
     ui: ui.Context,
     field: ui.TextField,
+    art: Art = .{},
     /// Who is locked out: the full name, else the login name.
     name: []const u8,
     /// A check is running.
@@ -37,10 +67,15 @@ pub const Panel = struct {
     trouble: ?[]const u8 = null,
     caps_lock: bool = false,
     layout: ?[]const u8 = null,
-    /// What the fingerprint reader last said, and whether it complained.
-    finger_buf: [255]u8 = undefined,
-    finger_len: usize = 0,
-    finger_error: bool = false,
+    /// The fingerprint reader's instruction, while it waits for a finger.
+    touch: Line = .{},
+    /// What the reader last complained of.
+    complaint: Line = .{},
+    /// The reader has said something: the fingerprint shows, also when
+    /// only the password unlocks after that.
+    fingerprint: bool = false,
+    /// The reader takes no more fingers.
+    finger_gone: bool = false,
 
     pub fn init(lib: *toolkit.font.Library, config: ui.FontConfig, name: []const u8) !Panel {
         const u = try ui.Context.init(gpa, lib, config);
@@ -51,33 +86,45 @@ pub const Panel = struct {
         return .{ .ui = u, .field = field, .name = name };
     }
 
-    /// The panel's size in logical pixels, from the fonts.
-    pub fn size(p: *const Panel) [2]i32 {
-        const t = &p.ui.theme;
-        const m = t.metrics;
-        const title_h: i32 = @intCast(t.title.height);
-        var buf: [128]u8 = undefined;
-        const text_w = @max(p.ui.textWidth(t.title, p.name), p.ui.textWidth(null, p.status(&buf)));
-        const w = @max(min_width, text_w + 2 * pad);
-        const h = pad + title_h + 4 + m.line_height + 16 + m.button_height + 10 + m.line_height + pad;
-        return .{ w, h };
+    /// `n` pixels at the 20-pixel row the panel was drawn for, scaled
+    /// with the fonts.
+    fn scaled(p: *const Panel, n: i32) i32 {
+        return @divTrunc(n * p.ui.theme.metrics.row_height, 20);
     }
 
-    /// Where the field, the button and the status line go.
-    const Places = struct { field: Rect, button: Rect, status_y: i32 };
+    /// The panel's size in logical pixels, from the fonts and the text.
+    pub fn size(p: *const Panel) [2]i32 {
+        const at = p.places();
+        return .{ at.button.x + at.button.w + pad, at.button.y + at.button.h + pad };
+    }
+
+    /// Where everything goes, top to bottom.
+    const Places = struct { art: Rect, heading: Rect, name: Rect, hint: Rect, field: Rect, status: Rect, button: Rect };
 
     fn places(p: *const Panel) Places {
         const t = &p.ui.theme;
-        const w = p.size()[0];
-        const y = pad + @as(i32, @intCast(t.title.height)) + 4 + t.metrics.line_height + 16;
-        const bw = p.ui.buttonWidth("Unlock", 80);
-        const fh = t.metrics.field_height;
-        const bh = t.metrics.button_height;
-        return .{
-            .field = .{ .x = pad, .y = y + @divTrunc(bh - fh, 2), .w = w - 2 * pad - bw - 8, .h = fh },
-            .button = .{ .x = w - pad - bw, .y = y, .w = bw, .h = bh },
-            .status_y = y + bh + 10,
-        };
+        const m = t.metrics;
+        const w = p.scaled(380);
+        const inner = w - 2 * pad;
+        const art_h = p.scaled(64);
+        const art: Rect = .{ .x = @divTrunc(w - art_h, 2), .y = pad, .w = art_h, .h = art_h };
+        const head = p.textRect(art.y + art.h + 14, inner, t.fonts.bold, heading);
+        const name = p.textRect(head.y + head.h + 4, inner, null, p.name);
+        const hint_at = p.textRect(name.y + name.h + 10, inner, null, p.hint());
+        const field: Rect = .{ .x = pad, .y = hint_at.y + hint_at.h + 10, .w = inner, .h = m.field_height };
+        var buf: [128]u8 = undefined;
+        // One line is kept for the status even when it is empty: the
+        // panel is centred, so all of it would move with each message.
+        // It grows only for one that wraps.
+        const status_at = p.textRect(field.y + field.h + gap, inner, null, p.status(&buf));
+        const button: Rect = .{ .x = pad, .y = status_at.y + status_at.h + 12, .w = inner, .h = m.button_height };
+        return .{ .art = art, .heading = head, .name = name, .hint = hint_at, .field = field, .status = status_at, .button = button };
+    }
+
+    /// A centred label's rectangle at `y`: as tall as `s` wraps to, and
+    /// at least a line. Labels keep 4 pixels clear on each side.
+    fn textRect(p: *const Panel, y: i32, inner: i32, f: ?*toolkit.font.WMFont, s: []const u8) Rect {
+        return .{ .x = pad - 4, .y = y, .w = inner + 8, .h = @max(p.ui.theme.metrics.line_height, p.ui.wrapHeight(f, inner + 8, s)) };
     }
 
     /// Sets the field to show `pw` as placeholders, cursor included.
@@ -107,18 +154,34 @@ pub const Panel = struct {
         p.said_len += n;
     }
 
-    /// Shows what the fingerprint reader says. A hint ("Place your
-    /// finger…") does not replace a complaint ("Failed to match
-    /// fingerprint", a lockout), which pam_fprintd follows with the next
-    /// hint at once. Returns whether the status line changed.
+    /// Shows what the fingerprint reader says: an instruction ("Place
+    /// your finger…") on the line saying what to do, a complaint
+    /// ("Failed to match fingerprint", a lockout) on the status line,
+    /// where it stays when pam_fprintd asks for the finger again at once.
+    /// Returns whether the panel changed.
     pub fn setFinger(p: *Panel, text: []const u8, is_error: bool) bool {
-        if (!is_error and p.finger_error) return false;
-        const n = @min(text.len, p.finger_buf.len);
-        if (is_error == p.finger_error and std.mem.eql(u8, p.finger_buf[0..p.finger_len], text[0..n])) return false;
-        @memcpy(p.finger_buf[0..n], text[0..n]);
-        p.finger_len = n;
-        p.finger_error = is_error;
+        const line = if (is_error) &p.complaint else &p.touch;
+        const said = std.mem.trim(u8, text, "\n ");
+        if (std.mem.eql(u8, line.text(), said)) return false;
+        line.set(said);
+        p.fingerprint = true;
         return true;
+    }
+
+    /// The fingerprint reader takes no more fingers: only the password
+    /// unlocks now. Its last complaint, such as "Your password is required
+    /// to enable Touch ID.", says why.
+    pub fn fingerGone(p: *Panel) void {
+        p.touch.len = 0;
+        p.finger_gone = true;
+    }
+
+    /// The line saying what to do.
+    fn hint(p: *const Panel) []const u8 {
+        if (p.touch.len > 0) return p.touch.text();
+        // `status` says that no password can be checked.
+        if (p.trouble != null) return "";
+        return "Enter your password to unlock.";
     }
 
     fn status(p: *const Panel, buf: []u8) []const u8 {
@@ -131,7 +194,7 @@ pub const Panel = struct {
             if (p.failed > 1) return std.fmt.bufPrint(buf, "Wrong password. {d} failed attempts.{s}", .{ p.failed, caps }) catch "Wrong password.";
             return std.fmt.bufPrint(buf, "Wrong password.{s}", .{caps}) catch "Wrong password.";
         }
-        if (p.finger_error or (p.finger_len > 0 and !p.caps_lock)) return p.finger_buf[0..p.finger_len];
+        if (p.complaint.len > 0) return p.complaint.text();
         if (p.caps_lock) return "Caps Lock is on.";
         if (p.layout) |l| return std.fmt.bufPrint(buf, "Keyboard layout: {s}", .{l}) catch "";
         return "";
@@ -157,40 +220,62 @@ pub const Panel = struct {
             cv.fill(.{ .x = 1, .y = 1, .w = w - 2, .h = 1 }, pal.white);
             cv.fill(.{ .x = 1, .y = 1, .w = 1, .h = h - 2 }, pal.white);
         }
-        u.text(t.title, pad, pad, pal.black, p.name);
-        u.text(t.fonts.normal, pad, pad + @as(i32, @intCast(t.title.height)) + 4, pal.black, "This computer is locked.");
 
         const at = p.places();
+        // The picture, centred in its square at its own proportions.
+        if (if (p.fingerprint) p.art.fingerprint else p.art.padlock) |img| {
+            const iw = @divTrunc(at.art.h * @as(i32, @intCast(img.width)), @as(i32, @intCast(@max(1, img.height))));
+            u.image(img, .{ .x = at.art.x + @divTrunc(at.art.w - iw, 2), .y = at.art.y, .w = iw, .h = at.art.h });
+        }
+        u.label(at.heading, heading, .{ .font = t.fonts.bold, .alignment = .center, .wrap = true });
+        u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = pal.dark_gray });
+        u.label(at.hint, p.hint(), .{ .alignment = .center, .wrap = true });
+
         // The field always has the keyboard; the caller gives it the
         // keys. A click in it moves the cursor.
         u.focus = field_id;
         const before = p.field.cursor;
         _ = u.textField(field_id, &p.field, at.field, .{}) catch {};
         if (p.field.cursor != before or p.field.anchor != p.field.cursor) action = .{ .place_cursor = p.field.cursor };
-        if (u.button(button_id, at.button, "Unlock", .{ .enabled = can_submit })) action = .submit;
+        // The toolkit shows a placeholder only in a field without the
+        // keyboard, so the panel draws this one.
+        if (p.field.text.items.len == 0) {
+            const o = p.field.offsetWidth();
+            u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.disabled, "Password");
+        }
 
         var buf: [128]u8 = undefined;
-        const red = p.wrong or p.trouble != null or (p.finger_error and !p.checking);
+        const red = p.wrong or p.trouble != null or (p.complaint.len > 0 and !p.finger_gone and !p.checking);
         const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else pal.black;
-        u.text(t.fonts.normal, pad, at.status_y, col, p.status(&buf));
+        u.label(at.status, p.status(&buf), .{ .alignment = .center, .wrap = true, .color = col });
+
+        if (u.button(button_id, at.button, "Unlock", .{ .enabled = can_submit })) action = .submit;
+        // Return presses it, so it has the default button's ring.
+        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = can_submit, .pressed = u.pushed(button_id, at.button), .default = true }, "Unlock");
         return action;
     }
 };
 
-test "a fingerprint complaint stays until the reader says something else is wrong" {
+test "the panel shows the reader's instruction and its last complaint" {
     var lib = try toolkit.font.Library.init(gpa, .{});
     defer lib.deinit();
     var p = try Panel.init(&lib, .{}, "Someone");
     defer p.ui.deinit();
     defer p.field.deinit(gpa);
     var buf: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("Enter your password to unlock.", p.hint());
     try std.testing.expect(p.setFinger("Place your finger", false));
-    try std.testing.expectEqualStrings("Place your finger", p.status(&buf));
-    try std.testing.expect(p.setFinger("Failed to match fingerprint", true));
+    try std.testing.expectEqualStrings("Place your finger", p.hint());
+    try std.testing.expectEqualStrings("", p.status(&buf));
     // pam_fprintd asks for the finger again straight after a miss.
+    try std.testing.expect(p.setFinger("Failed to match fingerprint", true));
     try std.testing.expect(!p.setFinger("Place your finger", false));
+    try std.testing.expectEqualStrings("Place your finger", p.hint());
     try std.testing.expectEqualStrings("Failed to match fingerprint", p.status(&buf));
-    try std.testing.expect(p.setFinger("Too many failed fingerprint attempts. Use your password.", true));
+    // A lockout ends the scan: the password is asked for, with the reason.
+    try std.testing.expect(p.setFinger("Too many failed fingerprint attempts. Use your password.\n", true));
+    p.fingerGone();
+    try std.testing.expectEqualStrings("Enter your password to unlock.", p.hint());
     try std.testing.expectEqualStrings("Too many failed fingerprint attempts. Use your password.", p.status(&buf));
     // A wrong password says so first.
     p.wrong = true;
@@ -200,6 +285,20 @@ test "a fingerprint complaint stays until the reader says something else is wron
     p.addSaid("The account is locked due to 3 failed logins.");
     p.addSaid("(9 minutes left to unlock)");
     try std.testing.expectEqualStrings("The account is locked due to 3 failed logins. (9 minutes left to unlock)", p.status(&buf));
+}
+
+test "the panel keeps its size for a short message and grows for a long one" {
+    var lib = try toolkit.font.Library.init(gpa, .{});
+    defer lib.deinit();
+    var p = try Panel.init(&lib, .{}, "Someone");
+    defer p.ui.deinit();
+    defer p.field.deinit(gpa);
+    const empty = p.size();
+    p.wrong = true;
+    try std.testing.expectEqual(empty, p.size());
+    p.addSaid("The account is locked due to 3 failed logins. (9 minutes left to unlock)");
+    try std.testing.expectEqual(empty[0], p.size()[0]);
+    try std.testing.expect(p.size()[1] > empty[1]);
 }
 
 test "what is typed before the panel first shows is all drawn" {

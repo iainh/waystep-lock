@@ -8,3 +8,5 @@ pub const version = "@version@";
 pub const pkgdatadir = "@pkgdatadir@";
 /// WayStep's global defaults. $WAYSTEP_PKGCONFDIR overrides it.
 pub const pkgconfdir = "@pkgconfdir@";
+/// Where the panel's pictures are installed.
+pub const artdir = "@artdir@";

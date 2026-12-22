@@ -12,7 +12,8 @@ const Lock = lock_mod.Display;
 const Password = toolkit.lock.password.Password;
 const Auth = @import("auth.zig").Auth;
 const Fingerprint = @import("fingerprint.zig").Fingerprint;
-const Panel = @import("panel.zig").Panel;
+const panel_mod = @import("panel.zig");
+const Panel = panel_mod.Panel;
 const Store = toolkit.store.Store;
 const background = toolkit.lock.background;
 const Background = background.Background;
@@ -229,11 +230,14 @@ const App = struct {
     }
 
     /// The fingerprint child: a match unlocks; a complaint shows the
-    /// panel, a hint only changes its status line.
+    /// panel, an instruction only changes it.
     fn onFinger(ctx: *anyopaque) void {
         const app: *App = @ptrCast(@alignCast(ctx));
         var buf: [256]u8 = undefined;
-        const m = app.finger.read(&buf) orelse return;
+        const m = app.finger.read(&buf) orelse {
+            app.panel.fingerGone();
+            return app.lock.redraw();
+        };
         switch (m.kind) {
             .match => app.lock.stop(),
             .info, .err => {
@@ -291,6 +295,22 @@ fn userName() []const u8 {
 /// else WINGs' default.
 fn fontConfig(store: *Store) toolkit.ui.FontConfig {
     return toolkit.gtk_settings.fontConfig(gpa, store.io, store.env, store.home()) orelse .{};
+}
+
+/// The pictures at the top of the panel, from where the build installed
+/// them; a missing one is left out.
+fn loadArt() panel_mod.Art {
+    return .{ .fingerprint = picture("fingerprint.svg"), .padlock = picture("padlock.svg") };
+}
+
+fn picture(name: []const u8) ?*toolkit.raster.Image {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ build_options.artdir, name }, 0) catch return null;
+    // Large enough to stay sharp on a 3x output.
+    return toolkit.raster.loadImage(gpa, path, .{ .svg_size = 256 }) catch |e| {
+        log.warn("cannot load {s}: {t}", .{ path, e });
+        return null;
+    };
 }
 
 /// Forks; the parent exits once the child has its own session, as
@@ -410,6 +430,9 @@ fn run(init: std.process.Init, daemon: bool, ready_fd: c_int) !u8 {
         _ = c.close(ready_fd);
     }
     if (daemon) daemonize();
+    // After the fork, as librsvg may start threads, and before the panel
+    // first shows.
+    app.panel.art = loadArt();
     app.rendering = true;
     app.requestBackground();
 
