@@ -25,9 +25,6 @@ const Rect = ui.Rect;
 const pad = 20;
 const gap = 8;
 const heading = "This computer is locked.";
-/// Text that matters less than the rest: darker than the palette's
-/// dimmed text, which is hard to read on the panel's grey.
-const quiet: ui.Color = .gray(0x58);
 const field_id = ui.Id.of("password", 0);
 const button_id = ui.Id.of("unlock", 0);
 const switch_id = ui.Id.of("use-password", 0);
@@ -268,7 +265,7 @@ pub const Panel = struct {
             u.image(img, .{ .x = at.art.x + @divTrunc(at.art.w - iw, 2), .y = at.art.y, .w = iw, .h = at.art.h });
         }
         u.label(at.heading, heading, .{ .font = t.fonts.bold, .alignment = .center, .wrap = true });
-        u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = quiet });
+        u.label(at.name, p.name, .{ .alignment = .center, .wrap = true, .color = pal.secondary });
         u.label(at.hint, p.hint(), .{ .alignment = .center, .wrap = true });
 
         const shows_field = p.showsField();
@@ -291,7 +288,7 @@ pub const Panel = struct {
             // keyboard, so the panel draws this one.
             if (p.field.text.items.len == 0) {
                 const o = p.field.offsetWidth();
-                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.dark_gray, "Password");
+                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.secondary, "Password");
             }
         }
 
@@ -299,7 +296,7 @@ pub const Panel = struct {
         const red = p.wrong or p.trouble != null or (p.complaint.len > 0 and !p.finger_gone and !p.checking);
         // The layout is only there to be looked up: the rest is news.
         const news = p.checking or p.wrong or p.trouble != null or p.complaint.len > 0 or p.caps_lock;
-        const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else if (news) pal.black else .gray(0x58);
+        const col: ui.Color = if (red) .{ .r = 0xb0, .g = 0x10, .b = 0x10 } else if (news) pal.black else pal.secondary;
         u.label(at.status, p.status(&buf), .{ .alignment = .center, .wrap = true, .color = col });
 
         if (p.trouble != null) return action;
