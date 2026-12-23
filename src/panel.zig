@@ -137,22 +137,8 @@ pub const Panel = struct {
     /// A centred label's rectangle at `y`: as tall as `s` wraps to, and
     /// at least a line. Labels keep 4 pixels clear on each side.
     fn textRect(p: *const Panel, y: i32, inner: i32, f: ?*toolkit.font.WMFont, s: []const u8) Rect {
-        const w = p.evenWidth(f, inner + 8, s);
-        return .{ .x = pad - 4 + @divTrunc(inner + 8 - w, 2), .y = y, .w = w, .h = @max(p.ui.theme.metrics.line_height, p.ui.wrapHeight(f, w, s)) };
-    }
-
-    /// The narrowest label, up to `max` wide, that shows `s` in as few
-    /// lines as `max` does without breaking a word: its lines come out
-    /// about as long as each other, and none is left with one word.
-    fn evenWidth(p: *const Panel, f: ?*toolkit.font.WMFont, max: i32, s: []const u8) i32 {
-        const h = p.ui.wrapHeight(f, max, s);
-        if (h <= p.ui.wrapHeight(f, max, "x")) return max;
-        var least: i32 = 0;
-        var words = std.mem.tokenizeAny(u8, s, " \n");
-        while (words.next()) |word| least = @max(least, p.ui.labelWidth(f, word));
-        var w = max;
-        while (w - 4 >= least and p.ui.wrapHeight(f, w - 4, s) == h) w -= 4;
-        return w;
+        const w = inner + 8;
+        return .{ .x = pad - 4, .y = y, .w = w, .h = @max(p.ui.theme.metrics.line_height, p.ui.wrapHeight(f, w, s)) };
     }
 
     /// Sets the field to show `pw` as placeholders, cursor included.
