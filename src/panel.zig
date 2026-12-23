@@ -270,26 +270,17 @@ pub const Panel = struct {
 
         const shows_field = p.showsField();
         u.focus = if (shows_field) field_id else null;
-        if (shows_field and p.checking and p.field.text.items.len == 0) {
-            // Nothing to type until the answer comes: the field rests.
-            if (u.painting()) {
-                const cv = u.canvas();
-                const corners = ui.look.Corners.save(cv, at.field.x, at.field.y, at.field.w, at.field.h);
-                cv.outline(at.field, pal.shade);
-                corners.round(cv, pal.shade);
-            }
-        } else if (shows_field) {
+        if (shows_field) {
             // The field has the keyboard whenever it shows; the caller
-            // gives it the keys. A click in it moves the cursor.
+            // gives it the keys. A click in it moves the cursor. With
+            // nothing to type until the answer comes, it rests.
             const before = p.field.cursor;
-            _ = u.textField(field_id, &p.field, at.field, .{}) catch {};
+            _ = u.textField(field_id, &p.field, at.field, .{
+                .enabled = !p.checking or p.field.text.items.len > 0,
+                .placeholder = "Password",
+                .placeholder_focused = true,
+            }) catch {};
             if (p.field.cursor != before or p.field.anchor != p.field.cursor) action = .{ .place_cursor = p.field.cursor };
-            // The toolkit shows a placeholder only in a field without the
-            // keyboard, so the panel draws this one.
-            if (p.field.text.items.len == 0) {
-                const o = p.field.offsetWidth();
-                u.text(t.fonts.normal, at.field.x + o + 6, at.field.y + o, pal.secondary, "Password");
-            }
         }
 
         var buf: [128]u8 = undefined;
