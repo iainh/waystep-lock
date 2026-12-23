@@ -294,10 +294,7 @@ pub const Panel = struct {
         const id = if (shows_field) button_id else switch_id;
         const label = if (shows_field) "Unlock" else "Use Password\u{2026}";
         const enabled = !shows_field or can_submit;
-        if (u.button(id, at.button, label, .{ .enabled = enabled })) action = if (shows_field) .submit else .use_password;
-        // Return presses it while it is enabled, so it then has the default
-        // button's ring.
-        if (u.painting()) ui.look.button(u.canvas(), t, at.button, .{ .enabled = enabled, .pressed = u.pushed(id, at.button), .default = enabled }, label);
+        if (u.button(id, at.button, label, .{ .enabled = enabled, .default = true })) action = if (shows_field) .submit else .use_password;
         return action;
     }
 };
